@@ -12,6 +12,7 @@
 ## Implantação
 1. Abrir PR central em rascunho com validador, testes e formulários de referência em diretório sem herança global; validar caso positivo e negativos, schema YAML, permissão e conteúdo.
 2. Abrir um PR por repositório do Project #3, com três formulários locais e chamador imutável. Preservar os workflows e o AGENTS.md locais. Usar branch exclusiva por repositório.
-3. Após conferência do Maestro e aceite do TPO no SHA atual, ativar nos dois primeiros repositórios com foco de prova (Public Data Analytics e SIA). Os outros dez já fazem parte do piloto, sem alterar a main antes do rito.
-4. No GitHub, provar em fixtures que Tipo e texto salvo pelo Issue Form preservam o esperado; testar ordem, paralelismo, bloqueio ausente/extra, revalidação após mudança sem push e resultado de acesso insuficiente. Não declarar essa prova feita por testes locais.
-5. Confirmar os doze repositórios com uma execução rastreável cada e registrar cobertura e falsos positivos antes de qualquer promoção a gate.
+3. Antes de aprovar os consumidores, confirme que o SHA fixado permanece alcançável a partir de `main` na central. Se a integração usar squash/rebase, fixe o SHA publicado e repita a revisão no novo HEAD.
+4. Após conferência do Maestro e aceite do TPO no SHA atual, ativar nos dois primeiros repositórios com foco de prova (Public Data Analytics e SIA). Os outros dez já fazem parte do piloto, sem alterar a main antes do rito.
+5. No GitHub, provar em fixtures que Tipo e texto salvo pelo Issue Form preservam o esperado; testar ordem, paralelismo, bloqueio ausente/extra, revalidação após mudança sem push e resultado de acesso insuficiente. Não declarar essa prova feita por testes locais.
+6. Confirmar os doze repositórios com uma execução rastreável cada e registrar cobertura e falsos positivos antes de qualquer promoção a gate.
