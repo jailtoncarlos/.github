@@ -37,8 +37,8 @@ MESSAGES = {
     "ASSIGNEE_MISSING": "A fase exige ao menos um responsável.",
     "VERSION_OR_BACKLOG_UNVERIFIED": "A coleta não confirmou Versão ou destino Backlog aprovado.",
     "VERSION_OR_BACKLOG_MISSING": "A fase exige Versão ou destino Backlog aprovado e configurado.",
-    "PARENT_UNVERIFIED": "A fonte não confirmou a relação Parent da Task planejada.",
-    "PARENT_MISSING_OR_MISMATCHED": "A Task planejada tem Parent ausente ou diferente do declarado.",
+    "PARENT_UNVERIFIED": "A fonte não confirmou se a Task é uma subissue nativa.",
+    "PARENT_MISSING_OR_MISMATCHED": "Toda Task deve ter Parent nativo de outra issue e, se houver declaração, compatível com ela.",
     "ACCEPTANCE_UNVERIFIED": "Conclusão exige comprovação manual de aceite/fechamento; o status não é prova.",
     "ACCEPTANCE_EVIDENCE_MISSING": "A comprovação manual informou que o aceite/fechamento ainda não tem evidência.",
 }
@@ -232,9 +232,6 @@ def validate_execution(issue, execution, unknown, pending):
 
 def validate_parent(issue, unknown, pending):
     expected = issue.get("planned_parent")
-    require_parent = bool(expected) or issue.get("parent_required") is True
-    if not require_parent:
-        return
     if "parent" not in issue:
         unknown.append("PARENT_UNVERIFIED")
     elif (not issue["parent"] or issue["parent"].lower() == f"{issue['repo'].lower()}#{issue['number']}"
@@ -271,7 +268,8 @@ def assess(issue, policy, block):
     validate_fields(issue, policy, category, phase, unknown, pending)
     if phase in ACTIVE:
         validate_execution(issue, policy["execution"], unknown, pending)
-    if category == "task":
+    native_kind = policy["kinds"]["native"].get(issue["native_type"])
+    if category == "task" or native_kind == "task":
         validate_parent(issue, unknown, pending)
     if phase == "accepted" or issue["state"] == "CLOSED":
         validate_acceptance(issue, unknown, pending)
@@ -337,4 +335,3 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
-

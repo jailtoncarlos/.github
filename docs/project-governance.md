@@ -51,10 +51,12 @@ Exemplo totalmente sintético:
   configure execution.version_options. Backlog é permitido somente por
   execution.backlog_labels ou pelo par backlog_field/backlog_options
   explicitamente aprovado. Nenhum label genérico é aceito automaticamente.
-- Uma Task avulsa não precisa ter Parent. Se a fonte confirmou decomposição
-  planejada, informe parent_required verdadeiro e, quando a identidade é
-  conhecida, planned_parent. Não crie expectativa de Parent a partir de
-  títulos, texto livre ou posição.
+- Toda Task deve ser uma subissue nativa, independentemente da fase ou de
+  indicação de decomposição. Informe parent conforme observado: null quando
+  a ausência do vínculo foi confirmada ou omita a chave se a relação não pôde
+  ser consultada. Uma declaração confirmada em planned_parent deve coincidir
+  com o Parent nativo. A lista de âncoras não isenta uma issue cujo Type nativo
+  é Task. Não deduza o Parent pelo título, texto livre ou posição.
 
 ## Snapshot v1
 
@@ -70,7 +72,7 @@ omitida indica leitura não coberta, não campo comprovadamente vazio.
 Campos opcionais por issue: assignees é lista (vazia quando comprovadamente
 sem responsável) ou null; parent é referência qualificada ou null para ausência
 observada; planned_parent é a referência qualificada confirmada no plano;
-parent_required marca decomposição comprovada. acceptance_evidenced só recebe
+parent_required é um indicador legado opcional de decomposição e não isenta a verificação do Parent. acceptance_evidenced só recebe
 true/false após conferência manual válida do item atual; null/omissão indica
 evidência indisponível. Fonte automatizada que leu apenas status, estado,
 labels ou referências de PR não pode afirmar aceite. Uma issue em fase
@@ -82,7 +84,7 @@ Exemplo de registro sintético ainda em entrada:
     {"id":"I_example","repo":"example/repo","number":2,
      "native_type":"Task","labels":[],"state":"OPEN","member":true,
      "fields":{"FIELD_STATUS":"OPTION_TODO","FIELD_ROLE":"OPTION_ROLE"},
-     "parent_required":false,"acceptance_evidenced":null}
+     "parent":"example/repo#1","parent_required":false,"acceptance_evidenced":null}
 
 O snapshot não autentica por si só a realização da coleta ou a evidência de
 aceite. Execute apenas com saída do produtor autorizado e preserve a evidência
@@ -106,4 +108,3 @@ item ativo sem versão e responsável mostra pendências; C: a mesma situação
 com coleta incompleta não permite inferir ausência. O consumidor pode exibir
 somente contagens para evitar publicação de IDs privados. Execute a integração
 com fonte real autorizada antes de promover o piloto.
-

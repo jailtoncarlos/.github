@@ -26,7 +26,7 @@ POLICY = {
 class ProjectAudit(unittest.TestCase):
     def issue(self, **overrides):
         row = {"id": "I_21", "repo": R, "number": 21, "native_type": "Task", "labels": [],
-               "state": "OPEN", "member": True, "parent": None, "assignees": [],
+               "state": "OPEN", "member": True, "parent": R + "#1", "assignees": [],
                "acceptance_evidenced": None, "parent_required": False, "planned_parent": None,
                "fields": {"status-id": "todo", "role-id": "source-option",
                           "version-id": None, "goal-id": None, "risk-id": None}}
@@ -71,7 +71,7 @@ class ProjectAudit(unittest.TestCase):
                 row = self.report_one(issue, 2, "UNVERIFIED", **options)
                 self.assertNotIn("NOT_A_PROJECT_MEMBER", [x["code"] for x in row["findings"]])
 
-    def test_good_intake_standalone_task_and_outside_scope(self):
+    def test_good_intake_native_subissue_and_outside_scope(self):
         self.report_one(self.issue(), 0, "COMPLIANT")
         self.report_one(self.issue(repo="outside/other", member=False, fields={}), 0, "OUT_OF_SCOPE")
 
@@ -91,9 +91,23 @@ class ProjectAudit(unittest.TestCase):
         self.assertIn("NATIVE_TYPE_MISSING_OR_UNRECOGNIZED", [x["code"] for x in row["findings"]])
         self.report_one(self.issue(native_type="Feature"), 1, "MISSING_FIELDS")
 
-    def test_parent_only_when_declared_or_planned(self):
-        self.report_one(self.issue(parent_required=False, parent=None), 0, "COMPLIANT")
-        i = self.issue(parent_required=True, planned_parent=R + "#10")
+    def test_every_task_requires_native_parent_without_needing_a_declaration(self):
+        row = self.report_one(self.issue(parent_required=False, parent=None), 1, "MISSING_FIELDS")
+        self.assertIn("PARENT_MISSING_OR_MISMATCHED", [f["code"] for f in row["findings"]])
+        self.report_one(self.issue(parent_required=False, parent=R + "#10"), 0, "COMPLIANT")
+        self.report_one(self.issue(native_type="Bug", parent=None), 0, "COMPLIANT")
+        task = self.issue(parent_required=False)
+        del task["parent"]
+        row = self.report_one(task, 2, "UNVERIFIED")
+        self.assertEqual([f["code"] for f in row["findings"]], ["PARENT_UNVERIFIED"])
+
+    def test_plan_allowlisted_issue_typed_task_still_needs_native_parent(self):
+        issue = self.issue(number=1, native_type="Task", parent=None)
+        row = self.report_one(issue, 1, "MISSING_FIELDS")
+        self.assertEqual([f["code"] for f in row["findings"]], ["PARENT_MISSING_OR_MISMATCHED"])
+
+    def test_native_parent_matches_declared_plan_if_provided(self):
+        i = self.issue(parent_required=True, planned_parent=R + "#10", parent=None)
         self.report_one(i, 1, "MISSING_FIELDS")
         i["parent"] = R + "#12"
         self.report_one(i, 1, "MISSING_FIELDS")
@@ -139,4 +153,3 @@ class ProjectAudit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
