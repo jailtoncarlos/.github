@@ -2,7 +2,7 @@ name: Testes da conformidade de Projects
 on:
   pull_request:
     paths:
-      - 'governanca/validar_project.py'
+      - 'governance/validate_project.py'
       - 'schemas/project-policy.schema.json'
       - 'tests/test_validate_project.py'
       - '.github/workflows/test-project-policy.yml'

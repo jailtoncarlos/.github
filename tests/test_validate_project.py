@@ -53,6 +53,20 @@ class ProjectAudit(unittest.TestCase):
         self.assertEqual(data["issues"][0]["status"], status, data)
         return data["issues"][0]
 
+    def test_workflow_triggers_on_changes_to_the_validator(self):
+        workflow = SCRIPT.parents[1] / ".github/workflows/test-project-policy.yml"
+        self.assertIn(f"- '{SCRIPT.relative_to(SCRIPT.parents[1]).as_posix()}'",
+                      workflow.read_text(encoding="utf-8"))
+
+    def test_help_describes_inputs_in_portuguese(self):
+        process = subprocess.run([sys.executable, str(SCRIPT), "--help"],
+                                 capture_output=True, text=True, check=True)
+        self.assertIn("Uso:", process.stdout)
+        self.assertIn("Opções:", process.stdout)
+        self.assertIn("Mostra esta ajuda e sai.", process.stdout)
+        self.assertIn("Arquivo JSON da política", process.stdout)
+        self.assertIn("Arquivo JSON com a leitura sanitizada", process.stdout)
+
     def test_a_in_scope_excluded_from_exact_project_never_falls_into_field_rules(self):
         issue = self.issue(member=False, fields={})
         row = self.report_one(issue, 1, "OUTSIDE_PROJECT")

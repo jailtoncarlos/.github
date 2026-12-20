@@ -116,7 +116,7 @@ def validate_policy(p):
     else:
         require(not execution.get("backlog_options"))
     distinct = [p["phase_field"], role["field"], execution["version_field"]]
-    # An explicitly configured backlog may share a field with Version.
+    # O acervo pode compartilhar o campo de Versão quando configurado explicitamente.
     require(len(set(distinct)) == len(distinct))
 
 
@@ -144,7 +144,7 @@ def validate_issue(row):
 def validate_snapshot(snapshot):
     obj(snapshot, ("schema_version", "project_id", "authorized", "complete", "issues"))
     check_schema_version(snapshot)
-    # Unavailable authorization can leave identity entirely unobserved.
+    # Sem acesso, a identidade do Project pode ficar desconhecida.
     require(snapshot["project_id"] is None or text(snapshot["project_id"]))
     require(type(snapshot["authorized"]) is bool and type(snapshot["complete"]) is bool)
     require(type(snapshot["issues"]) is list)
@@ -310,9 +310,16 @@ def read_json(path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--policy", required=True)
-    parser.add_argument("--snapshot", required=True)
+    parser = argparse.ArgumentParser(
+        description=f"{__doc__}\n\nUso: %(prog)s --policy ARQUIVO --snapshot ARQUIVO",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        usage=argparse.SUPPRESS,
+        add_help=False,
+    )
+    options = parser.add_argument_group("Opções")
+    options.add_argument("-h", "--help", action="help", help="Mostra esta ajuda e sai.")
+    options.add_argument("--policy", required=True, help="Arquivo JSON da política de governança.")
+    options.add_argument("--snapshot", required=True, help="Arquivo JSON com a leitura sanitizada do Project.")
     args = parser.parse_args(argv)
     try:
         policy = read_json(args.policy)
