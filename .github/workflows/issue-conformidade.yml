@@ -404,7 +404,10 @@ jobs:
                   req = Request(url, headers=self.headers, method="GET")
                   try:
                       with self.opener.open(req, timeout=10) as response:
-                          return json.load(response), response.headers.get("Link", "")
+                          data = json.load(response)
+                          if allow_no_parent and not isinstance(data, dict):
+                              raise Unverified(f"API retornou formato inesperado em {path}.")
+                          return data, response.headers.get("Link", "")
                   except HTTPError as error:
                       if allow_no_parent and error.code == 404:
                           try:

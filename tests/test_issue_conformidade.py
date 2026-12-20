@@ -228,6 +228,21 @@ class ApiGuardrails(unittest.TestCase):
                     self.client.get(path, {}, allow_no_parent=True)
                 self.assertNotIn("synthetic-token", str(error.exception))
 
+    def test_unexpected_successful_parent_response_is_unverified(self):
+        issue = payload(1, "", "Task")
+        response = BytesIO(b"null")
+        response.headers = {}
+        with patch.object(self.client.opener, "open", return_value=response):
+            result = validator.audit(self.client, (BASE, 1), issue, scan=True)
+        self.assertEqual(result.status, "NÃO VERIFICADO")
+        self.assertEqual(validator.exit_status([result], False), 2)
+
+        absent = self.http_error(404, "No parent issue found")
+        with patch.object(self.client.opener, "open", side_effect=absent):
+            result = validator.audit(self.client, (BASE, 1), issue, scan=True)
+        self.assertEqual(result.status, "DIVERGÊNCIAS")
+        self.assertEqual(validator.exit_status([result], False), 1)
+
     def test_scan_pagination_zero_false_green_on_bounds_and_unapproved_next(self):
         record = {"number": 1}
         more = '<https://api.github.com/repositories/42/issues?page=2>; rel="next"'
