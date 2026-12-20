@@ -14,6 +14,7 @@
 - [ ] **Revisão de código:** concluída no último commit, sem achado aberto. Revisor, SHA e link:
 - [ ] **Apreciação:** todas as threads de revisão foram apreciadas pela fachada. Evidência da rodada:
 - [ ] **Resolução:** todas as threads foram marcadas como resolvidas no GitHub. Evidência:
+- [ ] **Vínculos:** declarações de fechamento/entrega conferidas com a API e com a base de destino. Divergências ou leitura incompleta não contam como aprovação. Evidência:
 - [ ] **CA e DoD:** em `Closes`, todas as caixas pré-merge das issues fechadas estão atendidas e marcadas, com evidências listadas. Itens genuinamente pós-merge estão na seção própria e não foram marcados antecipadamente. Em `Refs`, só estão marcados os itens comprovados por este PR.
 - [ ] **Conferência independente:** outra sessão conferiu as evidências de CA e DoD no SHA atual. Link:
 - [ ] **Aceite final:** registrado pela parte responsável no SHA atual. Responsável e evidência:
@@ -45,6 +46,12 @@
 indique fonte, edição, competência, recorte, grão e efeito na publicação. -->
 
 ## Issues fechadas e referenciadas
+
+- **Encerramento na branch padrão:** declare cada issue em uma linha `Closes`. O vínculo na descrição deve coincidir com os fechamentos reconhecidos pelo GitHub; registre e corrija qualquer divergência antes do merge. Não use palavras de fechamento em commits para contornar a declaração.
+- **Entrega parcial ou branch de Feature:** declare `Refs` e liste apenas os CA/DoD entregues por este PR, com evidências. Vincule a Feature e confira as sub-tasks pela hierarquia da issue, não por vários `Closes` no PR de integração.
+- **Fechamento automático tem limite:** até 10 vínculos por PR. Não esconda fechamentos extras como `Refs`; divida a entrega se as issues realmente precisarem ser fechadas automaticamente.
+
+Veja o [contrato do check de governança](https://github.com/jailtoncarlos/.github/blob/main/docs/governanca-pr.md).
 
 <!-- Closes #N: este merge encerra a issue. Liste todos os checkboxes de CA/DoD
 pré-merge, com evidências. Não use Closes para uma issue que ainda depende
