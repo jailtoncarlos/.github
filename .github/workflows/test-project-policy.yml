@@ -1,0 +1,20 @@
+name: Testes da conformidade de Projects
+on:
+  pull_request:
+    paths:
+      - 'governanca/validar_project.py'
+      - 'schemas/project-policy.schema.json'
+      - 'tests/test_validate_project.py'
+      - '.github/workflows/test-project-policy.yml'
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Rodar testes do validador sem rede e sem credencial de Projects
+        run: python3 -m unittest discover -s tests -p test_validate_project.py -v
