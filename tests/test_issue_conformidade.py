@@ -105,10 +105,35 @@ class Governance(unittest.TestCase):
         self.assertEqual(self.audit(text, "Bug", ("nivel:task",), 2).status, "DIVERGÊNCIAS")
         self.assertEqual(self.audit(text.replace("Parent: #1", "Parent: #3"), "Task", (), 2).status, "DIVERGÊNCIAS")
 
-    def test_standalone_task_is_valid_but_observed_parent_requires_declaration(self):
-        self.assertEqual(self.audit(HEADER, "Task", (), 2).status, "CONFORME")
+    def test_task_must_have_native_parent_even_if_declared(self):
+        for body in (HEADER, HEADER + "Parent: #1\n"):
+            result = self.audit(body, "Task", (), 2)
+            self.assertEqual(result.status, "DIVERGÊNCIAS")
+            self.assertTrue(any("subissue nativa" in warning for warning in result.warnings))
+
+    def test_native_parent_alone_is_sufficient_and_not_inferred_from_form(self):
         self.api.parent[ref(2)] = ref(1)
-        self.assertEqual(self.audit(HEADER, "Task", (), 2).status, "DIVERGÊNCIAS")
+        self.assertEqual(self.audit(HEADER, "Task", (), 2).status, "CONFORME")
+        self.assertEqual(self.audit("", "Task", (), 2, scan=True).status, "CONFORME")
+
+    def test_native_or_explicit_legacy_task_with_no_body_is_never_skipped(self):
+        for labels, native, expected in (
+            ((), "Task", "DIVERGÊNCIAS"),
+            (("backlog",), "Task", "DIVERGÊNCIAS"),
+            (("level:task",), None, "NÃO VERIFICADO"),
+            (("nivel:task", "backlog"), None, "NÃO VERIFICADO"),
+        ):
+            with self.subTest(labels=labels, native=native):
+                result = self.audit("", native, labels, 2, scan=True)
+                self.assertEqual(result.status, expected)
+                self.assertTrue(any("subissue nativa" in warning for warning in result.warnings))
+        self.assertEqual(self.audit("", "Bug", (), 2, scan=True).status, "FORA DO RECORTE")
+
+    def test_unavailable_native_parent_is_unverified_not_absent(self):
+        self.api.unreadable.add(("parent", ref(2)))
+        result = self.audit("", "Task", (), 2, scan=True)
+        self.assertEqual(result.status, "NÃO VERIFICADO")
+        self.assertFalse(any("subissue nativa" in warning for warning in result.warnings))
 
     def test_related_is_unverified_without_native_adapter_and_never_is_blocker(self):
         result = self.audit(HEADER + "Relates to: #7\n", "Bug", (), 2)
@@ -128,8 +153,12 @@ class Governance(unittest.TestCase):
                 body = f"### {first}\nExemplo\n### {second}\nExemplo\n" + ca_dod
                 if kind == "Feature":
                     body += PLAN
-                self.assertEqual(self.audit(body, kind, (), 1).status, "CONFORME")
-        self.assertEqual(self.audit(ca_dod, "Task", (), 2).status, "FORA DO RECORTE")
+                n = 1
+                if kind == "Task":
+                    n = 2
+                    self.api.parent[ref(n)] = ref(1)
+                self.assertEqual(self.audit(body, kind, (), n).status, "CONFORME")
+        self.assertEqual(self.audit(ca_dod, "Task", (), 2).status, "CONFORME")
         self.assertEqual(self.audit(body, "Task", (), 2).status, "DIVERGÊNCIAS")
 
     def test_metadata_is_not_authority_and_is_optional_for_structured_forms(self):
@@ -141,6 +170,12 @@ class Governance(unittest.TestCase):
         self.assertEqual(self.audit(valid + meta, None, (), 2).status, "NÃO VERIFICADO")
         forged = '\n<!-- governanca:v1 {"kind":"task","planned_in":"#3","plan_item":"#2"} -->'
         self.assertEqual(self.audit(valid + forged, "Task", (), 2).status, "DIVERGÊNCIAS")
+
+    def test_planned_parent_metadata_without_visible_parent_compares_native(self):
+        self.api.parent[ref(2)] = ref(1)
+        suffix = '\n<!-- governanca:v1 {"kind":"task","planned_in":"#1","plan_item":"#2"} -->'
+        self.assertEqual(self.audit(HEADER + suffix, "Task", (), 2).status, "CONFORME")
+        self.assertEqual(self.audit(HEADER + suffix.replace('#1', '#3'), "Task", (), 2).status, "DIVERGÊNCIAS")
 
     def test_out_of_scope_is_never_conformant(self):
         self.assertEqual(self.audit("issue legada", "Feature", scan=True).status, "FORA DO RECORTE")
@@ -236,4 +271,3 @@ class ApiGuardrails(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

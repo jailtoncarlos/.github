@@ -26,7 +26,8 @@ A varredura lê issues abertas ordenadas por atualização. A API pode incluir
 PRs; são excluídos, mas contam no orçamento. Atingir o limite sem esgotar a
 lista significa cobertura incompleta. O job também limita solicitação e tempo.
 Backlog e questões legadas sem estrutura de governança ou marcador v1 ficam
-fora do recorte, não conformes automaticamente.
+fora da auditoria de formulário. Tasks continuam no recorte para verificar
+se são subissues nativas.
 
 ## Regras verificadas
 
@@ -39,9 +40,13 @@ fora do recorte, não conformes automaticamente.
 - Relações no corpo: Parent, Blocked by e Relates to, uma declaração por linha.
   Aceita #N, owner/repo#N ou URL GitHub de issue. O formato #N é relativo ao
   repositório do corpo. Relates to não é dependência e deixa essa parte NÃO
-  VERIFICADA por falta de adaptador nativo confiável. Task pode ser avulsa;
-  quando Parent é declarado ou observado, ambos devem ser consistentes.
-  O campo opcional de relações pode não aparecer numa issue sem vínculos.
+  VERIFICADA por falta de adaptador nativo confiável. Toda Task precisa ser
+  subissue nativa de outra issue. Não é preciso repetir um Parent válido no
+  corpo; quando o corpo ou a metadata declara um pai, ele deve coincidir com
+  o vínculo nativo. A ausência comprovada gera divergência; falha da API
+  deixa o vínculo não verificado. A verificação do Parent também alcança
+  Tasks sem formulário e em backlog, inclusive as identificadas por rótulo
+  legado, sem presumir que seu tipo nativo já foi migrado.
   Formulários são reconhecidos pelo par de títulos característico, além da
   seção de relações/plano ou metadata v1; CA/DoD isoladamente não caracterizam formulário.
 - A Feature usa Etapa | Subissue | Blocked by | Entrega. O job compara o conjunto,

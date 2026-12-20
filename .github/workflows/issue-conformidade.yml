@@ -279,28 +279,41 @@ jobs:
 
           def audit(api, key, item, scan=False):
               result = Result(key)
+              labels = {norm(label.get("name", "")) for label in item.get("labels", []) if isinstance(label, dict)}
+              raw_type = item.get("type")
+              native = norm(raw_type.get("name", "")) if isinstance(raw_type, dict) else norm(raw_type or "")
+              legacy = {ALIASES[x] for x in labels if x in ALIASES}
+              task_candidate = native == "task" or not native and "task" in legacy
+              actual_parent, parent_verified = None, False
+              if task_candidate:
+                  result.scope = "task"
+                  if not native:
+                      result.unknown.append("Tipo nativo ausente; rótulo legado permite análise, mas não o confirma.")
+                  actual_parent, parent_verified = read_safely(result, lambda: api.relations("parent", key, item))
+                  if parent_verified and (actual_parent is None or actual_parent == key):
+                      result.warnings.append("Task precisa ser subissue nativa de outra issue.")
+
               body = item.get("body")
               if body is not None and not isinstance(body, str):
-                  result.scope = "indeterminado"
+                  result.scope = result.scope or "indeterminado"
                   result.unknown.append("Corpo da issue em formato inesperado.")
                   return result
-              labels = {norm(label.get("name", "")) for label in item.get("labels", []) if isinstance(label, dict)}
               sections, markers = visible(body or "")
               form_types = {kind for kind, headings in FORMS.items() if headings <= sections.keys()}
               shape = RELATIONS in sections or PLAN in sections or form_types
               if (scan and "backlog" in labels) or not (shape or markers):
-                  result.notes.append("Backlog ou issue legada sem estrutura/metadata v1; não equivale a conformidade.")
+                  if task_candidate:
+                      result.notes.append("Verificação limitada ao vínculo Parent nativo e ao tipo; formulário fora do recorte.")
+                  else:
+                      result.notes.append("Backlog ou issue legada sem estrutura/metadata v1; não equivale a conformidade.")
                   return result
               result.scope = "indeterminado"
-              raw_type = item.get("type")
-              native = norm(raw_type.get("name", "")) if isinstance(raw_type, dict) else norm(raw_type or "")
-              legacy = {ALIASES[x] for x in labels if x in ALIASES}
               kind = native or (next(iter(legacy)) if len(legacy) == 1 else None)
               if kind not in KINDS:
                   result.unknown.append("Tipo nativo/legado reconhecido não pôde ser confirmado.")
                   return result
               result.scope = kind
-              if not native:
+              if not native and not task_candidate:
                   result.unknown.append("Tipo nativo ausente; rótulo legado permite análise, mas não o confirma.")
               if form_types and form_types != {kind}:
                   result.warnings.append("Estrutura dos formulários diverge do tipo confirmado.")
@@ -328,16 +341,22 @@ jobs:
                       meta = json.loads(markers[0])
                       if not isinstance(meta, dict) or meta.get("kind") != kind:
                           raise Invalid("Kind da metadata v1 diverge do tipo confirmado.")
-                      if meta.get("planned_in") and (not isinstance(meta["planned_in"], str) or read_ref(key[0], meta["planned_in"]) != parent):
-                          raise Invalid("planned_in de metadata diverge do Parent declarado.")
+                      if meta.get("planned_in"):
+                          if not isinstance(meta["planned_in"], str):
+                              raise Invalid("planned_in da metadata não é uma referência de issue.")
+                          expected_parent = read_ref(key[0], meta["planned_in"])
+                          if ((parent is not None or not task_candidate) and expected_parent != parent
+                                  or task_candidate and parent_verified and expected_parent != actual_parent):
+                              raise Invalid("planned_in da metadata diverge do Parent declarado ou nativo.")
                       if meta.get("plan_item") and (not isinstance(meta["plan_item"], str) or read_ref(key[0], meta["plan_item"]) != key):
                           raise Invalid("plan_item de metadata diverge da issue atual.")
                       if meta.get("plan_section") and norm(meta["plan_section"]) != PLAN:
                           raise Invalid("plan_section de metadata diverge do plano visível.")
                   except (Invalid, json.JSONDecodeError) as error:
                       result.warnings.append(str(error) if isinstance(error, Invalid) else "Metadata v1 inválida.")
-              actual_parent, have_parent = read_safely(result, lambda: api.relations("parent", key, item))
-              if have_parent and actual_parent != parent:
+              if not task_candidate:
+                  actual_parent, parent_verified = read_safely(result, lambda: api.relations("parent", key, item))
+              if parent_verified and actual_parent != parent and (parent is not None or not task_candidate):
                   result.warnings.append("Parent declarado diverge do vínculo nativo.")
               actual_blockers, have_blockers = read_safely(result, lambda: api.relations("blocked", key, item))
               if have_blockers and set(actual_blockers) != set(blockers):
