@@ -53,6 +53,62 @@ class TopologyTest(unittest.TestCase):
         fake.linked = []
         self.assertIn('FEATURE_CLOSING_NON_MAIN', self.validate(fake, 'feat/work')['findings'])
 
+    def test_top_level_indented_code_is_not_a_closure(self):
+        fake = FakeAPI()
+        fake.pr.update(baseRefName='feat/work', body='Exemplo:\n\n    Closes #9')
+        fake.linked = []
+        self.assertEqual(self.validate(fake, 'feat/work')['status'], 'PASS')
+
+    def test_shorter_fence_does_not_hide_a_closure_after_the_block(self):
+        fence = chr(96)
+        body = f'{fence * 4}\n{fence * 3}txt\nExemplo\n{fence * 4}\nCloses #9'
+        fake = FakeAPI()
+        fake.pr.update(baseRefName='feat/work', body=body)
+        fake.linked = []
+        result = self.validate(fake, 'feat/work')
+        self.assertEqual(result['findings'], ['FEATURE_CLOSING_NON_MAIN'])
+
+    def test_indented_paragraph_continuation_is_not_a_code_block(self):
+        self.assertEqual(closing_refs('Entrega\n    Closes #9', REPO), {(REPO, 9)})
+
+    def test_indented_list_paragraph_keeps_the_closure(self):
+        fake = FakeAPI()
+        fake.pr.update(baseRefName='feat/work', body='- Item\n\n    Closes #9')
+        fake.linked = []
+        result = self.validate(fake, 'feat/work')
+        self.assertEqual(result['findings'], ['FEATURE_CLOSING_NON_MAIN'])
+
+    def test_indented_code_in_a_list_or_after_a_heading_is_ignored(self):
+        for body in ('- Item\n\n      Closes #9', '## Exemplo\n    Closes #9'):
+            with self.subTest(body=body):
+                self.assertEqual(closing_refs(body, REPO), set())
+
+    def test_nested_list_uses_its_own_content_indentation(self):
+        prefix = '- Externo\n  - Interno\n\n'
+        self.assertEqual(closing_refs(prefix + '      Closes #9', REPO), {(REPO, 9)})
+        self.assertEqual(closing_refs(prefix + '        Closes #9', REPO), set())
+
+    def test_fence_can_open_at_the_start_of_a_list_item(self):
+        fence = chr(96) * 3
+        body = f'- {fence}txt\n  Closes #9\n  {fence}'
+        self.assertEqual(closing_refs(body, REPO), set())
+        self.assertEqual(closing_refs(body + '\n\n  Closes #9', REPO), {(REPO, 9)})
+
+    def test_closing_directive_cannot_cross_between_blocks(self):
+        for body in ('- Closes\n- #9', 'Closes\n- #9', 'Closes\n\n#9'):
+            with self.subTest(body=body):
+                self.assertEqual(closing_refs(body, REPO), set())
+        for indent in ('', ' ', '  '):
+            with self.subTest(indent=indent):
+                self.assertEqual(closing_refs(f'- Closes\n{indent}#9', REPO), {(REPO, 9)})
+
+    def test_thematic_break_ends_the_list_before_indented_code(self):
+        for separator in ('---', '***', '_ _ _'):
+            with self.subTest(separator=separator):
+                prefix = f'- Item\n{separator}\n\n'
+                self.assertEqual(closing_refs(prefix + '    Closes #9', REPO), set())
+                self.assertEqual(closing_refs(prefix + 'Closes #9', REPO), {(REPO, 9)})
+
     def test_non_main_canonical_link_is_detected_even_without_body_keyword(self):
         fake = FakeAPI()
         fake.pr.update(baseRefName='feat/work', body='Refs #9')

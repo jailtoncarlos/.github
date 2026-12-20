@@ -48,11 +48,63 @@ def issue_refs(text, repo):
 def closing_refs(text, repo):
     """Extrai intenções explícitas e ignora exemplos em código e comentários."""
     cleaned = re.sub(r'<!--[\s\S]*?(?:-->|$)', '\n', text)
-    cleaned = re.sub(r'(?m)^[ ]{0,3}(?:\x60{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ ]{0,3}(?:\x60{3,}|~{3,})[^\n]*$|\Z)', '\n', cleaned)
-    cleaned = re.sub(r'\x60+[^\n]*?\x60+', ' ', cleaned)
+    blocks = [[]]
+    fence = None
+    in_paragraph = False
+    list_indents = [0]
+    thematic_break = re.compile(r' {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})')
+    for raw in cleaned.splitlines():
+        line = raw.expandtabs(4)
+        starts_block = not line.strip()
+        if line.strip():
+            indent = len(line) - len(line.lstrip(' '))
+            # A continuação de um parágrafo pode ter menos recuo que o item da lista.
+            block_marker = re.match(
+                r'#{1,6}(?:\s|$)|>|\x60{3,}|~{3,}|(?:[-+*]|[0-9]{1,9}[.)])(?:\s|$)',
+                line[indent:],
+            )
+            if (in_paragraph and indent < list_indents[-1] and not block_marker
+                    and not thematic_break.fullmatch(line)):
+                line = line[indent:]
+            else:
+                while indent < list_indents[-1]:
+                    list_indents.pop()
+                    fence = None
+                    in_paragraph = False
+                    starts_block = True
+                line = line[list_indents[-1]:]
+        if not fence:
+            marker = re.match(r' {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}(?=\S)', line)
+            if marker:
+                list_indents.append(list_indents[-1] + marker.end())
+                line = line[marker.end():]
+                starts_block = True
+                in_paragraph = False
+        edge = re.fullmatch(r' {0,3}(\x60{3,}|~{3,})(.*)', line)
+        if fence:
+            if edge and edge[1][0] == fence[0] and len(edge[1]) >= len(fence) and not edge[2].strip():
+                fence = None
+            continue
+        opens_fence = edge and (edge[1][0] == '~' or chr(96) not in edge[2])
+        heading = re.match(r' {0,3}#{1,6}(?:\s|$)', line)
+        separator = thematic_break.fullmatch(line)
+        if (starts_block or opens_fence or heading or separator) and blocks[-1]:
+            blocks.append([])
+        if opens_fence:
+            fence = edge[1]
+            in_paragraph = False
+        elif separator or not line.strip():
+            in_paragraph = False
+        elif in_paragraph or not line.startswith('    '):
+            blocks[-1].append(line)
+            in_paragraph = heading is None
+            if heading:
+                blocks.append([])
     result = set()
-    for match in CLOSE.finditer(cleaned):
-        result.update(issue_refs(match[1], repo))
+    for block in blocks:
+        visible = re.sub(r'\x60+[^\n]*?\x60+', ' ', '\n'.join(block))
+        for match in CLOSE.finditer(visible):
+            result.update(issue_refs(match[1], repo))
     return result
 
 
