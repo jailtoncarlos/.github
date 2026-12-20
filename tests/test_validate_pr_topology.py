@@ -1,0 +1,139 @@
+
+import unittest
+
+from governance.validate_pr_topology import inspect_pr, issue_refs, closing_refs, Unverified
+
+REPO = 'octocat/project'
+HEAD = 'a' * 40
+PR = {'headRefOid': HEAD, 'baseRefName': 'main', 'baseRefOid': 'c' * 40, 'updatedAt': 'now', 'body': 'Closes #9'}
+
+
+class FakeAPI:
+    def __init__(self):
+        self.pr = PR.copy()
+        self.messages = ['Implementação de #2']
+        self.types = {(REPO, 2): 'Task', (REPO, 9): 'Feature'}
+        self.linked = [(REPO, 9)]
+        self.race = False
+        self.metadata_calls = 0
+
+    def metadata(self, *_):
+        self.metadata_calls += 1
+        if self.race and self.metadata_calls > 1:
+            return dict(self.pr, body='Closes #123')
+        return self.pr
+
+    def commits(self, *_):
+        return self.messages
+
+    def closing(self, *_):
+        return self.linked
+
+    def issue_type(self, repo, number):
+        if (repo, number) not in self.types:
+            raise Unverified
+        return self.types[(repo, number)]
+
+
+class TopologyTest(unittest.TestCase):
+    def validate(self, fake, base='main'):
+        return inspect_pr(fake, REPO, 7, HEAD, base)
+
+    def test_task_commit_and_feature_close_on_main(self):
+        self.assertEqual(self.validate(FakeAPI())['status'], 'PASS')
+
+    def test_feature_in_commit_body_blocks_even_on_main(self):
+        fake = FakeAPI()
+        fake.messages = ['Assunto de #2\n\nRefs: #9']
+        self.assertIn('FEATURE_IN_COMMIT', self.validate(fake)['findings'])
+
+    def test_non_main_explicit_feature_close_is_detected_without_graphql_links(self):
+        fake = FakeAPI()
+        fake.pr['baseRefName'] = 'feat/work'
+        fake.linked = []
+        self.assertIn('FEATURE_CLOSING_NON_MAIN', self.validate(fake, 'feat/work')['findings'])
+
+    def test_non_main_canonical_link_is_detected_even_without_body_keyword(self):
+        fake = FakeAPI()
+        fake.pr.update(baseRefName='feat/work', body='Refs #9')
+        self.assertEqual(self.validate(fake, 'feat/work')['status'], 'VIOLATION')
+
+    def test_non_closing_feature_pr_body_reference_is_allowed(self):
+        fake = FakeAPI()
+        fake.pr.update(baseRefName='feat/work', body='Refs #9')
+        fake.linked = []
+        self.assertEqual(self.validate(fake, 'feat/work')['status'], 'PASS')
+
+    def test_partial_api_and_commit_race_are_unverified(self):
+        fake = FakeAPI()
+        fake.race = True
+        self.assertEqual(self.validate(fake)['status'], 'UNVERIFIED')
+        fake = FakeAPI()
+        fake.messages = ['Refs #999']
+        self.assertEqual(self.validate(fake)['status'], 'UNVERIFIED')
+
+    def test_pr_reference_not_treated_as_issue(self):
+        fake = FakeAPI()
+        fake.messages = ['Checa #8 e https://github.com/octocat/project/pull/8']
+        fake.types[(REPO, 8)] = 'PullRequest'
+        self.assertEqual(self.validate(fake)['status'], 'PASS')
+
+    def test_explicit_reference_lexing(self):
+        self.assertEqual(issue_refs('refs (#2) other/repo#3 https://github.com/owner/foo/issues/4', REPO),
+                         {(REPO, 2), ('other/repo', 3), ('owner/foo', 4)})
+        self.assertEqual(closing_refs('Refs #7\nFIXES: #2, other/repo#3 and #4\n\x60Fixes #6\x60', REPO),
+                         {(REPO, 2), ('other/repo', 3), (REPO, 4)})
+
+
+class GatewayTest(unittest.TestCase):
+    def test_commit_pages_and_exact_final_sha(self):
+        from governance.validate_pr_topology import Github
+        first = 'b' * 40
+        before = dict(PR, id='PR_1', number=7)
+        calls = []
+        def request(query, args):
+            calls.append(args.get('cursor'))
+            last = args['cursor'] is not None
+            node = {'commit': {'oid': HEAD if last else first, 'message': 'Refs #2'}}
+            page = {'totalCount': 2, 'nodes': [node],
+                    'pageInfo': {'hasNextPage': not last, 'endCursor': 'cursor'}}
+            return {'repository': {'nameWithOwner': REPO, 'pullRequest': dict(before, commits=page)}}
+        self.assertEqual(Github(request).commits(REPO, 7, before), ['Refs #2', 'Refs #2'])
+        self.assertEqual(calls, [None, 'cursor'])
+        with self.assertRaises(Unverified):
+            Github(request).commits(REPO, 7, dict(before, headRefOid=first))
+
+    def test_issue_legacy_label_and_missing_native_data(self):
+        from governance.validate_pr_topology import Github
+        data = {'__typename': 'Issue', 'id': 'Issue_9', 'number': 9, 'issueType': None,
+                'labels': {'totalCount': 1, 'nodes': [{'id': 'L1', 'name': 'nivel:feature'}],
+                           'pageInfo': {'hasNextPage': False, 'endCursor': None}}}
+        def request(_, args):
+            return {'repository': {'nameWithOwner': REPO, 'issueOrPullRequest': data}}
+        self.assertEqual(Github(request).issue_type(REPO, 9), 'Feature')
+        data['labels']['nodes'][0]['name'] = 'unrelated'
+        with self.assertRaises(Unverified):
+            Github(request).issue_type(REPO, 9)
+        data['labels']['nodes'][0]['name'] = 'level:task'
+        self.assertEqual(Github(request).issue_type(REPO, 9), 'Task')
+        data['labels']['nodes'][0]['name'] = 'type:bug'
+        self.assertEqual(Github(request).issue_type(REPO, 9), 'Bug')
+        data['labels']['nodes'][0]['name'] = 'type:feature'
+        data['issueType'] = {'name': 'Task'}
+        self.assertEqual(Github(request).issue_type(REPO, 9), 'Feature')
+        data['issueType'] = {'name': 'Feature'}
+        data['labels']['totalCount'] = 2
+        with self.assertRaises(Unverified):
+            Github(request).issue_type(REPO, 9)
+
+    def test_workflow_embeds_same_source_and_does_not_check_out_head(self):
+        from pathlib import Path
+        import textwrap
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / '.github/workflows/pr-topology.yml').read_text()
+        embedded = workflow.split("<<'PY'\n", 1)[1].split('\n          PY\n', 1)[0]
+        self.assertEqual(textwrap.dedent(embedded).strip(),
+                         (root / 'governance/validate_pr_topology.py').read_text().strip())
+        self.assertNotIn('uses:', workflow)
+        self.assertNotIn('secrets.', workflow)
+
