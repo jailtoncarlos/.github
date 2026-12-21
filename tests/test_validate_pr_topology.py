@@ -97,16 +97,18 @@ class TopologyTest(unittest.TestCase):
                     body = f'{prefix}{fence}html\n{continuation}<!--\n{continuation}{fence}\n\nCloses #9'
                     self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
         for body in ('`<!--` Closes #9', '``example ` <!--`` Closes #9',
-                     '`example\n<!--\nend` Closes #9'):
+                     '`example\nliteral <!-- marker\nend` Closes #9'):
             with self.subTest(body=body):
                 self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
 
     def test_real_comments_hide_fence_examples_and_span_blank_blocks(self):
-        for prefix in ('', '> ', '- '):
-            body = f'{prefix}<!--\n```html\nCloses #8\n\n~~~\nCloses #7\n-->\nCloses #9'
+        for prefix, continuation in (('', ''), ('> ', '> '), ('- ', '  ')):
+            body = (f'{prefix}<!--\n{continuation}```html\n{continuation}Closes #8\n'
+                    f'{continuation}\n{continuation}~~~\n{continuation}Closes #7\n'
+                    f'{continuation}-->\n\nCloses #9')
             with self.subTest(prefix=prefix):
                 self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
-        self.assertEqual(closing_refs('Intro <!--\n\nCloses #8\n--> Closes #9', REPO), {(REPO, 9)})
+        self.assertEqual(closing_refs('Intro <!--\n\nCloses #8\n--> Closes #9', REPO), {(REPO, 8), (REPO, 9)})
         self.assertEqual(closing_refs('<!-- ` Closes #8 --> Closes #9', REPO), {(REPO, 9)})
         self.assertEqual(closing_refs('<!-- Closes #8', REPO), set())
         self.assertEqual(closing_refs('<!-- ` -->\n<!--\nCloses #8\n` -->\nCloses #9', REPO), {(REPO, 9)})
@@ -121,6 +123,37 @@ class TopologyTest(unittest.TestCase):
         fake.pr.update(baseRefName='feat/work', body='```html\n<!--\n```\n\nCloses #9')
         fake.linked = []
         self.assertEqual(self.validate(fake, 'feat/work')['findings'], ['FEATURE_CLOSING_NON_MAIN'])
+
+    def test_commonmark_html_block_interrupts_unmatched_inline_code(self):
+        # Conferido no renderizador oficial GitHub: só `example fica visível.
+        body = '`example\n<!--\nend` Closes #9'
+        self.assertEqual(closing_refs(body, REPO), set())
+
+    def test_commonmark_container_exit_starts_a_separate_fence(self):
+        for prefix in ('> ', '- '):
+            # Sem continuação do contêiner, a cerca abaixo está fora dele.
+            body = f'{prefix}<!--\n```html\nCloses #8\n\n~~~\nCloses #7\n-->\nCloses #9'
+            with self.subTest(prefix=prefix):
+                self.assertEqual(closing_refs(body, REPO), set())
+
+    def test_heading_boundary_cannot_expose_a_commented_directive(self):
+        for separator in ('## Details', '---', '- Separate item', '> Quote'):
+            body = f'`unmatched\n{separator}\n<!-- Closes #9 -->\n`'
+            with self.subTest(separator=separator):
+                self.assertEqual(closing_refs(body, REPO), set())
+        fake = FakeAPI()
+        fake.pr.update(baseRefName='feat/work', body='`unmatched\n## Details\n<!-- Closes #9 -->\n`')
+        fake.linked = []
+        self.assertEqual(self.validate(fake, 'feat/work')['status'], 'PASS')
+
+    def test_github_rendered_synthetic_examples(self):
+        import json
+        from pathlib import Path
+        path = Path(__file__).resolve().parent / 'fixtures/pr-topology-github-markdown.json'
+        for case in json.loads(path.read_text())['cases']:
+            with self.subTest(name=case['name']):
+                self.assertEqual(closing_refs(case['body'], REPO),
+                                 {(REPO, n) for n in case['numbers']})
 
     def test_top_level_indented_code_is_not_a_closure(self):
         fake = FakeAPI()
@@ -250,6 +283,22 @@ class GatewayTest(unittest.TestCase):
         data['labels']['totalCount'] = 2
         with self.assertRaises(Unverified):
             Github(request).issue_type(REPO, 9)
+
+    def test_parser_dependencies_are_fixed_and_installed_without_pr_checkout(self):
+        from pathlib import Path
+        import textwrap
+        root = Path(__file__).resolve().parents[1]
+        requirements = (root / 'governance/requirements-pr-topology.txt').read_text()
+        workflow = (root / '.github/workflows/pr-topology.yml').read_text()
+        embedded = workflow.split("<<'REQUIREMENTS'\n", 1)[1].split('\n          REQUIREMENTS', 1)[0]
+        self.assertEqual(textwrap.dedent(embedded).strip(), requirements.strip())
+        for line in requirements.splitlines():
+            if line and not line.startswith('#'):
+                self.assertRegex(line, r'^[a-z-]+==[0-9.]+ --hash=sha256:[0-9a-f]{64}$')
+        self.assertIn('--require-hashes', workflow)
+        tests = (root / '.github/workflows/test-pr-topology.yml').read_text()
+        self.assertIn("'governance/requirements-pr-topology.txt'", tests)
+        self.assertIn('--require-hashes -r governance/requirements-pr-topology.txt', tests)
 
     def test_workflow_embeds_same_source_and_does_not_check_out_head(self):
         from pathlib import Path

@@ -1,0 +1,37 @@
+{
+  "source": "GitHub REST POST /markdown (mode=gfm), exemplos sintéticos conferidos no renderizador oficial",
+  "cases": [
+    {
+      "name": "multiline_inline_html",
+      "body": "`example\n<!--\nend` Closes #9",
+      "numbers": []
+    },
+    {
+      "name": "inline_comment_blank",
+      "body": "Intro <!--\n\nCloses #8\n--> Closes #9",
+      "numbers": [
+        8,
+        9
+      ]
+    },
+    {
+      "name": "standalone_comment_tail",
+      "body": "<!--\nCloses #8\n--> Closes #9",
+      "numbers": [
+        9
+      ]
+    },
+    {
+      "name": "heading_boundary",
+      "body": "`unmatched\n## Details\n<!-- Closes #9 -->\n`",
+      "numbers": []
+    },
+    {
+      "name": "fenced_comment",
+      "body": "```html\n<!--\n```\n\nCloses #9",
+      "numbers": [
+        9
+      ]
+    }
+  ]
+}

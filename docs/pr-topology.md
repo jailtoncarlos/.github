@@ -55,7 +55,30 @@ O workflow inclui uma cópia literal da fonte Python canônica para não fazer
 checkout de uma referência variável nem depender de um SHA auto-referente.
 O teste de paridade exige que as duas cópias permaneçam iguais.
 
+O corpo passa pelo tokenizer CommonMark de `markdown-it-py` 4.0.0. O validador
+lê os tokens de texto por bloco; cercas, código indentado, spans de código e
+comentários não fornecem referências. Não há lexer Markdown local, renderização
+HTML nem execução de conteúdo do PR. Os vínculos nativos continuam sendo
+consultados independentemente dessa interpretação do corpo. A interpretação
+segue as fronteiras CommonMark: um comentário HTML no início da linha pode
+interromper um parágrafo com crase sem par; comentário inline incompleto não
+atravessa um parágrafo em branco; listas/citações precisam manter a continuação
+do contêiner. Esses casos são regressões conferidas também no renderizador do
+GitHub; os exemplos sintéticos estão em
+`tests/fixtures/pr-topology-github-markdown.json`. Em um bloco de comentário HTML, `HTMLParser` da biblioteca padrão
+preserva texto fora do comentário na mesma linha, sem executar ou renderizar
+HTML.
+
+A instalação exige acesso ao índice de pacotes. O tokenizer e sua dependência
+`mdurl` estão fixados por versão e hash do wheel universal em
+`governance/requirements-pr-topology.txt`; o reusable incorpora a mesma lista
+porque não faz checkout. A instalação ocorre em venv no diretório temporário
+do runner. Uma falha na instalação interrompe o job antes de ler
+qualquer PR. O token GitHub só é exposto ao passo do diagnóstico, não ao
+instalador. Atualizações do parser e dos hashes exigem revisão e regressões.
+
 ```sh
+python3 -m pip install --only-binary=:all: --require-hashes -r governance/requirements-pr-topology.txt
 python3 -B -m unittest discover -s tests -p test_validate_pr_topology.py -v
 ```
 
