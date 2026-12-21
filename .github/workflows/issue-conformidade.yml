@@ -287,6 +287,8 @@ jobs:
               actual_parent, parent_verified = None, False
               if task_candidate:
                   result.scope = "task"
+                  if legacy and legacy != {"task"}:
+                      result.warnings.append("Labels de tipo divergem entre si ou do tipo nativo.")
                   if not native:
                       result.unknown.append("Tipo nativo ausente; rótulo legado permite análise, mas não o confirma.")
                   actual_parent, parent_verified = read_safely(result, lambda: api.relations("parent", key, item))
@@ -317,7 +319,7 @@ jobs:
                   result.unknown.append("Tipo nativo ausente; rótulo legado permite análise, mas não o confirma.")
               if form_types and form_types != {kind}:
                   result.warnings.append("Estrutura dos formulários diverge do tipo confirmado.")
-              if legacy and legacy != {kind}:
+              if legacy and legacy != {kind} and not task_candidate:
                   result.warnings.append("Labels de tipo divergem entre si ou do tipo nativo.")
               if not any(s in sections for s in ("criterios de aceite", "criterios de aceite (ca)")):
                   result.warnings.append("Falta seção Critérios de Aceite.")

@@ -116,6 +116,18 @@ class Governance(unittest.TestCase):
         self.assertEqual(self.audit(HEADER, "Task", (), 2).status, "CONFORME")
         self.assertEqual(self.audit("", "Task", (), 2, scan=True).status, "CONFORME")
 
+    def test_task_type_conflicts_are_checked_when_form_is_excluded(self):
+        self.api.parent[ref(2)] = ref(1)
+        for body, scan, labels in (
+            ("", False, ("level:bug",)),
+            ("", True, ("level:bug", "backlog")),
+            (HEADER, True, ("level:bug", "backlog")),
+        ):
+            with self.subTest(body=body, scan=scan, labels=labels):
+                result = self.audit(body, "Task", labels, 2, scan=scan)
+                self.assertEqual(result.status, "DIVERGÊNCIAS")
+                self.assertTrue(any("Labels de tipo" in warning for warning in result.warnings))
+
     def test_native_or_explicit_legacy_task_with_no_body_is_never_skipped(self):
         for labels, native, expected in (
             ((), "Task", "DIVERGÊNCIAS"),
