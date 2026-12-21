@@ -89,6 +89,39 @@ class TopologyTest(unittest.TestCase):
         self.assertEqual(closing_refs(r'\``Closes #9`', REPO), set())
         self.assertEqual(closing_refs(r'`Closes #9\` Closes #2', REPO), {(REPO, 2)})
 
+    def test_comment_openers_in_code_never_remove_following_directive(self):
+        for fence in (chr(96) * 3, '~~~'):
+            for prefix, continuation in (('', ''), ('> ', '> '), ('- ', '  '),
+                                         ('> - ', '>   '), ('- > ', '  > ')):
+                with self.subTest(fence=fence, prefix=prefix):
+                    body = f'{prefix}{fence}html\n{continuation}<!--\n{continuation}{fence}\n\nCloses #9'
+                    self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
+        for body in ('`<!--` Closes #9', '``example ` <!--`` Closes #9',
+                     '`example\n<!--\nend` Closes #9'):
+            with self.subTest(body=body):
+                self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
+
+    def test_real_comments_hide_fence_examples_and_span_blank_blocks(self):
+        for prefix in ('', '> ', '- '):
+            body = f'{prefix}<!--\n```html\nCloses #8\n\n~~~\nCloses #7\n-->\nCloses #9'
+            with self.subTest(prefix=prefix):
+                self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
+        self.assertEqual(closing_refs('Intro <!--\n\nCloses #8\n--> Closes #9', REPO), {(REPO, 9)})
+        self.assertEqual(closing_refs('<!-- ` Closes #8 --> Closes #9', REPO), {(REPO, 9)})
+        self.assertEqual(closing_refs('<!-- Closes #8', REPO), set())
+        self.assertEqual(closing_refs('<!-- ` -->\n<!--\nCloses #8\n` -->\nCloses #9', REPO), {(REPO, 9)})
+        self.assertEqual(closing_refs('    <!--\n\nCloses #9', REPO), {(REPO, 9)})
+
+    def test_many_comment_and_code_tokens_preserve_real_directive(self):
+        body = ('<!-- ` -->\n`<!--` text\n' * 1000) + '\nCloses #9'
+        self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
+
+    def test_html_example_cannot_make_non_main_feature_close_pass(self):
+        fake = FakeAPI()
+        fake.pr.update(baseRefName='feat/work', body='```html\n<!--\n```\n\nCloses #9')
+        fake.linked = []
+        self.assertEqual(self.validate(fake, 'feat/work')['findings'], ['FEATURE_CLOSING_NON_MAIN'])
+
     def test_top_level_indented_code_is_not_a_closure(self):
         fake = FakeAPI()
         fake.pr.update(baseRefName='feat/work', body='Exemplo:\n\n    Closes #9')

@@ -105,9 +105,51 @@ jobs:
               return ''.join(output)
 
 
+          def comment_line(line, raw, offset, runs_by_size, paragraph_ends, active, inline_end):
+              """Lê comentários e spans na ordem do texto, sem interpretar código como HTML."""
+              token = re.compile(r'<!--|-->|\x60+')
+              source_tokens = list(token.finditer(raw))
+              output = []
+              cursor = 0
+              for item, source in zip(token.finditer(line), source_tokens):
+                  absolute = offset + source.start()
+                  if active:
+                      if item[0] == '-->':
+                          cursor = item.end()
+                          active = False
+                      continue
+                  if absolute < inline_end:
+                      continue
+                  if item[0] == '<!--':
+                      output.extend((line[cursor:item.start()], ' '))
+                      cursor = item.end()
+                      active = True
+                  elif item[0].startswith(chr(96)):
+                      size = len(item[0])
+                      before = item.start() - 1
+                      while before >= 0 and line[before] == '\\':
+                          before -= 1
+                      if (item.start() - 1 - before) % 2:
+                          size -= 1
+                      candidates = runs_by_size.get(size, [])
+                      next_run = bisect_right(candidates, absolute)
+                      boundary = bisect_right(paragraph_ends, absolute)
+                      end = paragraph_ends[boundary] if boundary < len(paragraph_ends) else float('inf')
+                      if next_run < len(candidates) and candidates[next_run] < end:
+                          inline_end = candidates[next_run] + size
+              if not active:
+                  output.append(line[cursor:])
+              return ''.join(output), active, inline_end
+
+
           def closing_refs(text, repo):
               """Extrai intenções explícitas e ignora exemplos em código e comentários."""
-              cleaned = re.sub(r'<!--[\s\S]*?(?:-->|$)', '\n', text)
+              # Índice de delimitadores: cada token é visitado uma vez, sem refazer sufixos.
+              runs_by_size = {}
+              for run in re.finditer(r'\x60+', text):
+                  runs_by_size.setdefault(len(run[0]), []).append(run.start())
+              paragraph_ends = [m.start() for m in re.finditer(r'\n[ \t]*\n', text)]
+              html_comment, inline_end, offset = False, 0, 0
               blocks = [[]]
               fence = None
               in_paragraph = False
@@ -115,7 +157,10 @@ jobs:
               quote_depth = 0
               quote_marker = re.compile(r'^( *(?:(?:[-+*]|[0-9]{1,9}[.)]) {1,4})?)> ?')
               thematic_break = re.compile(r' {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})')
-              for raw in cleaned.splitlines():
+              for record in text.splitlines(keepends=True):
+                  raw = record.rstrip('\r\n')
+                  line_offset = offset
+                  offset += len(record)
                   line = raw.expandtabs(4)
                   depth = 0
                   # Dentro de uma cerca, sinais > adicionais são conteúdo literal.
@@ -157,6 +202,13 @@ jobs:
                           line = line[marker.end():]
                           starts_block = True
                           in_paragraph = False
+                  raw_edge = re.fullmatch(r' {0,3}(\x60{3,}|~{3,})(.*)', line)
+                  raw_fence = raw_edge and (raw_edge[1][0] == '~' or chr(96) not in raw_edge[2])
+                  if (not fence and (html_comment or not raw_fence)
+                          and (html_comment or in_paragraph or not line.startswith('    '))):
+                      line, html_comment, inline_end = comment_line(
+                          line, raw, line_offset, runs_by_size, paragraph_ends, html_comment, inline_end)
+                      starts_block = starts_block or not line.strip()
                   edge = re.fullmatch(r' {0,3}(\x60{3,}|~{3,})(.*)', line)
                   if fence:
                       if edge and edge[1][0] == fence[0] and len(edge[1]) >= len(fence) and not edge[2].strip():
