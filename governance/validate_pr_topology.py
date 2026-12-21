@@ -48,41 +48,83 @@ def issue_refs(text, repo):
     return refs
 
 
-class CommentText(HTMLParser):
-    """Texto fora dos comentários de um bloco HTML classificado pelo CommonMark."""
+class VisibleHTML(HTMLParser):
+    """Texto visível, separado por elementos de bloco, sem exemplos ou comentários."""
+    EXCLUDED = {'pre', 'code', 'script', 'style'}
+    BLOCKS = {
+        'address', 'article', 'aside', 'blockquote', 'body', 'caption', 'center',
+        'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption',
+        'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header',
+        'hr', 'html', 'legend', 'li', 'main', 'menu', 'nav', 'ol', 'p', 'section',
+        'summary', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul',
+    }
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
+        self.hidden = {}
         self.parts = []
+        self.blocks = []
+
+    def boundary(self):
+        if self.parts:
+            self.blocks.append(''.join(self.parts))
+            self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.BLOCKS or tag in self.EXCLUDED:
+            self.boundary()
+        if tag in self.EXCLUDED:
+            self.hidden[tag] = self.hidden.get(tag, 0) + 1
+        elif tag == 'br':
+            self.handle_data('\n')
+
+    def handle_endtag(self, tag):
+        if tag in self.EXCLUDED:
+            if self.hidden.get(tag, 0) > 1:
+                self.hidden[tag] -= 1
+            else:
+                self.hidden.pop(tag, None)
+        if tag in self.BLOCKS or tag in self.EXCLUDED:
+            self.boundary()
 
     def handle_data(self, data):
-        self.parts.append(data)
+        if not self.hidden:
+            self.parts.append(data)
 
     def handle_comment(self, data):
-        self.parts.append(' ')
+        self.handle_data(' ')
+
+    def finish_block(self):
+        self.close()
+        self.boundary()
+        # Comentários pertencem ao token CommonMark; tags excluídas podem
+        # continuar abertas por mais de um bloco separado por linha vazia.
+        self.reset()
 
 
 def closing_refs(text, repo):
-    """Extrai intenções dos blocos de texto CommonMark, sem código ou comentários."""
-    result = set()
+    """Extrai intenções de texto CommonMark e HTML visível, sem unir blocos."""
+    html = VisibleHTML()
     for token in MarkdownIt('commonmark').parse(text):
-        if token.type == 'html_block' and token.content.lstrip().startswith('<!--'):
-            # O fechamento na mesma linha deixa texto fora do comentário.
-            html = CommentText()
+        if token.type == 'html_block':
             html.feed(token.content)
-            html.close()
-            visible = html.parts
         elif token.type == 'inline':
-            visible = []
+            for child in token.children or ():
+                if child.type == 'text':
+                    # Texto já decodificado pelo tokenizer não é uma tag HTML.
+                    html.handle_data(child.content)
+                elif child.type in {'softbreak', 'hardbreak'}:
+                    html.handle_data('\n')
+                elif child.type == 'html_inline':
+                    html.feed(child.content)
+                elif child.type == 'code_inline':
+                    html.handle_data(' ')
         else:
             continue
-        for child in token.children or ():
-            if child.type == 'text':
-                visible.append(child.content)
-            elif child.type in {'softbreak', 'hardbreak'}:
-                visible.append('\n')
-            elif child.type in {'code_inline', 'html_inline'}:
-                visible.append(' ')
-        for match in CLOSE.finditer(''.join(visible)):
+        html.finish_block()
+    result = set()
+    for block in html.blocks:
+        for match in CLOSE.finditer(block):
             result.update(issue_refs(match[1], repo))
     return result
 

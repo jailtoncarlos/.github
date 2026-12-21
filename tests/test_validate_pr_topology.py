@@ -155,6 +155,32 @@ class TopologyTest(unittest.TestCase):
                 self.assertEqual(closing_refs(case['body'], REPO),
                                  {(REPO, n) for n in case['numbers']})
 
+    def test_visible_html_blocks_keep_closing_directives(self):
+        for body in ('<div>\nCloses #9\n</div>', '<p>Closes #9</p>',
+                     '<ul><li>Closes #9</li></ul>', '<div><p><b>Closes</b> #9</p></div>'):
+            with self.subTest(body=body):
+                self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
+        fake = FakeAPI()
+        fake.pr.update(baseRefName='feat/work', body='<div>\nCloses #9\n</div>')
+        fake.linked = []
+        self.assertEqual(self.validate(fake, 'feat/work')['findings'], ['FEATURE_CLOSING_NON_MAIN'])
+
+    def test_html_comments_and_example_tags_do_not_provide_closures(self):
+        for tag in ('pre', 'code', 'script', 'style'):
+            for body in (f'<div><{tag}>Closes #8</{tag}><p>Closes #9</p></div>',
+                         f'<{tag}>Closes #8</{tag}>\n\nCloses #9',
+                         f'Intro <{tag}>Closes #8</{tag}> Closes #9'):
+                with self.subTest(tag=tag, body=body):
+                    self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
+        self.assertEqual(closing_refs('<div><!-- Closes #8 --><p>Closes #9</p></div>', REPO), {(REPO, 9)})
+        self.assertEqual(closing_refs('<div><code>\n\nCloses #8\n\n</code><p>Closes #9</p></div>', REPO), {(REPO, 9)})
+
+    def test_distinct_html_blocks_never_assemble_a_directive(self):
+        for body in ('<div>Closes</div><div>#9</div>', '<p>Closes</p><p>#9</p>',
+                     '<ul><li>Closes</li><li>#9</li></ul>', '<div>Closes</div>\n\n#9'):
+            with self.subTest(body=body):
+                self.assertEqual(closing_refs(body, REPO), set())
+
     def test_top_level_indented_code_is_not_a_closure(self):
         fake = FakeAPI()
         fake.pr.update(baseRefName='feat/work', body='Exemplo:\n\n    Closes #9')

@@ -65,9 +65,12 @@ interromper um parágrafo com crase sem par; comentário inline incompleto não
 atravessa um parágrafo em branco; listas/citações precisam manter a continuação
 do contêiner. Esses casos são regressões conferidas também no renderizador do
 GitHub; os exemplos sintéticos estão em
-`tests/fixtures/pr-topology-github-markdown.json`. Em um bloco de comentário HTML, `HTMLParser` da biblioteca padrão
-preserva texto fora do comentário na mesma linha, sem executar ou renderizar
-HTML.
+`tests/fixtures/pr-topology-github-markdown.json`. Nos blocos HTML,
+`HTMLParser` da biblioteca padrão extrai texto visível,
+sem executar ou renderizar HTML. Comentários e conteúdo de `pre`, `code`,
+`script` e `style` são excluídos. Elementos de bloco como `div`, `p` e `li`
+separam as declarações, impedindo montar um `Closes` entre elementos distintos.
+Texto fora de comentário na mesma linha continua sendo conferido.
 
 A instalação exige acesso ao índice de pacotes. O tokenizer e sua dependência
 `mdurl` estão fixados por versão e hash do wheel universal em
