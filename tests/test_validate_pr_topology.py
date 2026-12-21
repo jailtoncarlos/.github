@@ -53,6 +53,20 @@ class TopologyTest(unittest.TestCase):
         fake.linked = []
         self.assertIn('FEATURE_CLOSING_NON_MAIN', self.validate(fake, 'feat/work')['findings'])
 
+    def test_quoted_fences_ignore_examples_and_keep_following_closures(self):
+        for fence in (chr(96) * 3, '~~~'):
+            for prefix, continuation in (('> ', '> '), ('> > ', '> > '),
+                                         ('- > ', '  > '), ('> - ', '>   ')):
+                with self.subTest(fence=fence, prefix=prefix):
+                    quoted = f'{prefix}{fence}text\n{continuation}Closes #9\n{continuation}{fence}'
+                    self.assertEqual(closing_refs(quoted, REPO), set())
+                    self.assertEqual(closing_refs(quoted + '\n\nCloses #2', REPO), {(REPO, 2)})
+                    unclosed = f'{prefix}{fence}text\n{continuation}Closes #9\n\nCloses #2'
+                    self.assertEqual(closing_refs(unclosed, REPO), {(REPO, 2)})
+            quoted = f'> {fence}text\n> > {fence}\n> Closes #9\n> {fence}'
+            self.assertEqual(closing_refs(quoted, REPO), set())
+            self.assertEqual(closing_refs(quoted + '\nCloses #2', REPO), {(REPO, 2)})
+
     def test_top_level_indented_code_is_not_a_closure(self):
         fake = FakeAPI()
         fake.pr.update(baseRefName='feat/work', body='Exemplo:\n\n    Closes #9')

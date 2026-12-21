@@ -76,9 +76,26 @@ jobs:
               fence = None
               in_paragraph = False
               list_indents = [0]
+              quote_depth = 0
+              quote_marker = re.compile(r'^( *(?:(?:[-+*]|[0-9]{1,9}[.)]) {1,4})?)> ?')
               thematic_break = re.compile(r' {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})')
               for raw in cleaned.splitlines():
                   line = raw.expandtabs(4)
+                  depth = 0
+                  # Dentro de uma cerca, sinais > adicionais são conteúdo literal.
+                  while not fence or depth < quote_depth:
+                      quote = quote_marker.match(line)
+                      if not quote:
+                          break
+                      line = quote[1] + line[quote.end():]
+                      depth += 1
+                  if depth != quote_depth:
+                      # Sair da citação termina inclusive uma cerca não fechada.
+                      fence = None
+                      in_paragraph = False
+                      if blocks[-1]:
+                          blocks.append([])
+                  quote_depth = depth
                   starts_block = not line.strip()
                   if line.strip():
                       indent = len(line) - len(line.lstrip(' '))
