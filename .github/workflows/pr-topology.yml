@@ -24,6 +24,7 @@ jobs:
           result="$(python3 -B - <<'PY'
           """Verifica a topologia de issues de um PR sem alterar o GitHub."""
           import argparse
+          from bisect import bisect_right
           import json
           import os
           import re
@@ -67,6 +68,41 @@ jobs:
                       raise Unverified from None
                   refs.add((full or repo.lower(), number))
               return refs
+
+
+          def without_code_spans(text):
+              """Oculta spans com delimitadores de mesmo tamanho, inclusive multilinha.
+
+              Um delimitador sem par continua literal; não pode esconder uma declaração.
+              Dentro do span, crases de outro tamanho pertencem ao conteúdo.
+              """
+              runs = list(re.finditer(r'\x60+', text))
+              by_size = {}
+              for index, run in enumerate(runs):
+                  by_size.setdefault(len(run[0]), []).append(index)
+              output = []
+              cursor = index = 0
+              while index < len(runs):
+                  opener = runs[index]
+                  start, size = opener.start(), len(opener[0])
+                  # Fora do código, uma barra escapa só a primeira crase da sequência.
+                  before = start - 1
+                  while before >= 0 and text[before] == '\\':
+                      before -= 1
+                  if (start - 1 - before) % 2:
+                      start += 1
+                      size -= 1
+                  candidates = by_size.get(size, [])
+                  next_run = bisect_right(candidates, index)
+                  if next_run == len(candidates):
+                      index += 1
+                      continue
+                  closer = candidates[next_run]
+                  output.extend((text[cursor:start], ' '))
+                  cursor = runs[closer].end()
+                  index = closer + 1
+              output.append(text[cursor:])
+              return ''.join(output)
 
 
           def closing_refs(text, repo):
@@ -143,7 +179,7 @@ jobs:
                           blocks.append([])
               result = set()
               for block in blocks:
-                  visible = re.sub(r'\x60+[^\n]*?\x60+', ' ', '\n'.join(block))
+                  visible = without_code_spans('\n'.join(block))
                   for match in CLOSE.finditer(visible):
                       result.update(issue_refs(match[1], repo))
               return result

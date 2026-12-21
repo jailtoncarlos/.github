@@ -67,6 +67,28 @@ class TopologyTest(unittest.TestCase):
             self.assertEqual(closing_refs(quoted, REPO), set())
             self.assertEqual(closing_refs(quoted + '\nCloses #2', REPO), {(REPO, 2)})
 
+    def test_inline_code_uses_equal_delimiter_runs_and_spans_lines(self):
+        for body in (
+            '``example ` Closes #9``',
+            '`example\nCloses #9\nend`',
+            '``example\n` Closes #9\nend``',
+            '``Closes #9` still code``',
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(closing_refs(body, REPO), set())
+                self.assertEqual(closing_refs(body + ' Closes #2', REPO), {(REPO, 2)})
+
+    def test_unmatched_inline_delimiter_does_not_hide_real_directive(self):
+        for body in ('`Closes #9', '``Closes #9`', '``example ` Closes #9',
+                     '`example\nCloses #9', '`example\n\nCloses #9\nend`'):
+            with self.subTest(body=body):
+                self.assertEqual(closing_refs(body, REPO), {(REPO, 9)})
+
+    def test_escaped_inline_opener_stays_literal(self):
+        self.assertEqual(closing_refs(r'\`Closes #9`', REPO), {(REPO, 9)})
+        self.assertEqual(closing_refs(r'\``Closes #9`', REPO), set())
+        self.assertEqual(closing_refs(r'`Closes #9\` Closes #2', REPO), {(REPO, 2)})
+
     def test_top_level_indented_code_is_not_a_closure(self):
         fake = FakeAPI()
         fake.pr.update(baseRefName='feat/work', body='Exemplo:\n\n    Closes #9')
