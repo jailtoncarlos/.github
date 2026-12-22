@@ -1,0 +1,19 @@
+name: Testes do CI de issues
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/issue-conformidade.yml'
+      - '.github/workflows/testar-issue-conformidade.yml'
+      - 'tests/test_issue_conformidade.py'
+permissions:
+  contents: read
+jobs:
+  contrato:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Testar o código executado pelo workflow reutilizável
+        run: python3 -m unittest discover -s tests -p test_issue_conformidade.py -v

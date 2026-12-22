@@ -1,0 +1,556 @@
+name: Conformidade de issues reutilizável
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: issue ou scan
+        type: string
+        required: true
+      issue-number:
+        description: Número da issue para mode=issue
+        type: number
+        default: 0
+      max-issues:
+        description: Limite de registros lidos em mode=scan (1 a 500)
+        type: number
+        default: 100
+
+permissions:
+  issues: read
+
+jobs:
+  auditoria:
+    name: relatório informativo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Comparar estrutura e relações nativas
+        shell: bash
+        env:
+          AUDIT_TOKEN: ${{ github.token }}
+          AUDIT_REPOSITORY: ${{ github.repository }}
+          AUDIT_MODE: ${{ inputs.mode }}
+          AUDIT_ISSUE: ${{ inputs.issue-number }}
+          AUDIT_MAX_ISSUES: ${{ inputs.max-issues }}
+        run: |
+          python3 - <<'PYTHON'
+          """Advisory audit of GitHub Issue Forms and their actual native relations."""
+          from collections import Counter, deque
+          from dataclasses import dataclass
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import unicodedata
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import parse_qs, urlencode, urlsplit
+          from urllib.request import Request, HTTPRedirectHandler, build_opener
+
+          REPO = r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+"
+          REF = re.compile(rf"(?:(?:https://github\.com/({REPO})/issues/)|(?:({REPO})?#))([1-9]\d{{0,8}})", re.ASCII)
+          KINDS = {"feature", "task", "bug"}
+          ALIASES = {prefix + kind: kind for kind in KINDS for prefix in ("", "level:", "nivel:", "nível:", "type:")}
+          RELATIONS = "relacoes nativas a registrar"
+          PLAN = "plano de implementacao das subissues"
+          FORMS = {
+              "feature": {"problema e impacto", "resultado esperado"},
+              "task": {"contexto", "entrega e limite"},
+              "bug": {"comportamento observado e impacto", "comportamento esperado"},
+          }
+          RESULTS = ("CONFORME", "DIVERGÊNCIAS", "NÃO VERIFICADO", "FORA DO RECORTE")
+          SKIP = {"", "-", "—", "–", "nenhum", "nenhuma", "nao se aplica", "n/a", "_no response_"}
+
+
+          class Invalid(ValueError):
+              pass
+
+
+          class Unverified(Exception):
+              pass
+
+
+          def norm(value):
+              plain = unicodedata.normalize("NFKD", str(value).strip().casefold())
+              return "".join(ch for ch in plain if not unicodedata.combining(ch))
+
+
+          def format_ref(ref):
+              return f"{ref[0]}#{ref[1]}"
+
+
+          def display_ref(result, ref):
+              return format_ref(ref) if ref[0] == result.key[0] else 'referência inter-repositório'
+
+
+          def read_ref(repo, value):
+              m = REF.fullmatch(value.strip().strip(" " + chr(96)))
+              if not m:
+                  raise Invalid("use #123, dono/repo#123 ou URL de issue")
+              target = (m[1] or m[2] or repo).lower()
+              if target.split('/')[-1] in {'.', '..'}:
+                  raise Invalid('repositório inválido')
+              return target, int(m[3])
+
+
+          def read_refs(repo, value):
+              if norm(value) in SKIP:
+                  return []
+              refs = [read_ref(repo, part) for part in value.split(",")]
+              if len(refs) != len(set(refs)):
+                  raise Invalid("referência repetida")
+              return refs
+
+
+          def issue_ref(item):
+              m = re.fullmatch(rf"https://github\.com/({REPO})/issues/([1-9]\d{{0,8}})", str(item.get("html_url")))
+              if not m or item.get("pull_request") is not None:
+                  raise Unverified("resposta não identifica uma issue")
+              return m[1].lower(), int(m[2])
+
+
+          def visible(body):
+              """Read top-level ATX form sections; don't interpret snippets as declarations."""
+              fence = None
+              comment = False
+              sections = {}
+              marker = []
+              field = ""
+              for raw in body.splitlines():
+                  line = raw.rstrip()
+                  edge = re.match(r"^ {0,3}(" + chr(96) + r"{3,}|~{3,})(.*)$", line)
+                  if fence:
+                      if edge and edge[1][0] == fence[0] and len(edge[1]) >= fence[1] and not edge[2].strip():
+                          fence = None
+                      continue
+                  if comment:
+                      if "-->" in line:
+                          comment = False
+                      continue
+                  if line.lstrip().startswith("<!--"):
+                      m = re.fullmatch(r" {0,3}<!--\s*governanca:v1\s+(.+?)\s*-->", line)
+                      if m:
+                          marker.append(m[1])
+                      elif re.match(r"^ {0,3}<!--\s*governanca:", line):
+                          marker.append("")
+                      comment = "-->" not in line
+                      continue
+                  if edge:
+                      fence = edge[1][0], len(edge[1])
+                      continue
+                  if line.startswith(("    ", "\t", ">")):
+                      continue
+                  heading = re.fullmatch(r" {0,3}#{1,6}\s+(.+?)\s*#*\s*", line)
+                  if heading:
+                      field = norm(heading[1])
+                      sections.setdefault(field, []).append([])
+                  elif field:
+                      sections[field][-1].append(line.strip())
+              return sections, marker
+
+
+          def section(sections, name):
+              hits = sections.get(name, [])
+              if len(hits) > 1:
+                  raise Invalid("seção de governança repetida")
+              return hits[0] if hits else []
+
+
+          def relations_for(repo, lines):
+              fields = {}
+              for line in lines:
+                  if norm(line) in SKIP:
+                      continue
+                  m = re.fullmatch(r"(Parent|Blocked by|Relates to):\s*(.*)", line, re.IGNORECASE)
+                  if not m:
+                      raise Invalid("declarações devem ter uma linha por Parent, Blocked by ou Relates to")
+                  name = m[1].lower()
+                  if name in fields:
+                      raise Invalid("declaração de relação repetida")
+                  fields[name] = read_refs(repo, m[2])
+              parents = fields.get("parent", [])
+              if len(parents) > 1:
+                  raise Invalid("Parent admite um único vínculo")
+              return next(iter(parents), None), fields.get("blocked by", []), fields.get("relates to", [])
+
+
+          def plan_for(repo, lines):
+              lines = [x for x in lines if norm(x) not in SKIP]
+              if not lines:
+                  return {}
+              def cells(line):
+                  if not line.startswith("|") or not line.endswith("|"):
+                      raise Invalid("plano requer tabela Markdown")
+                  parts = [x.strip() for x in re.split(r"(?<!\\)\|", line[1:-1])]
+                  if len(parts) != 4:
+                      raise Invalid("plano requer quatro colunas")
+                  return parts
+
+              if [norm(c) for c in cells(lines[0])] != ["etapa", "subissue", "blocked by", "entrega"]:
+                  raise Invalid("colunas esperadas: Etapa | Subissue | Blocked by | Entrega")
+              if len(lines) < 2 or not all(re.fullmatch(r":?-{3,}:?", c) for c in cells(lines[1])):
+                  raise Invalid("linha separadora de tabela ausente")
+              out = {}
+              for line in lines[2:]:
+                  tier, child, blockers, deliverable = cells(line)
+                  if not re.fullmatch(r"[1-9]\d{0,5}", tier) or not deliverable:
+                      raise Invalid("cada linha exige Etapa inteira positiva e Entrega")
+                  key = read_ref(repo, child)
+                  if key in out:
+                      raise Invalid("subissue repetida no plano")
+                  out[key] = int(tier), read_refs(repo, blockers)
+              return out
+
+
+          @dataclass
+          class Result:
+              key: tuple
+              scope: str = ""
+              warnings: list = None
+              unknown: list = None
+              notes: list = None
+
+              def __post_init__(self):
+                  self.warnings, self.unknown, self.notes = [], [], []
+
+              @property
+              def status(self):
+                  if not self.scope:
+                      return "FORA DO RECORTE"
+                  if self.unknown:
+                      return "NÃO VERIFICADO"
+                  return "DIVERGÊNCIAS" if self.warnings else "CONFORME"
+
+
+          def read_safely(result, call, cross_repo=False):
+              try:
+                  return call(), True
+              except Unverified as error:
+                  result.unknown.append('Leitura inter-repositório incompleta; confira o vínculo na issue de origem.' if cross_repo else str(error))
+                  return None, False
+
+
+          def cyclic(planned):
+              """Detect explicitly declared cycles within this one feature, not elsewhere."""
+              inbound = {child: set(edges) & planned.keys() for child, (_, edges) in planned.items()}
+              downstream = {child: [] for child in planned}
+              for child, edges in inbound.items():
+                  for edge in edges:
+                      downstream[edge].append(child)
+              ready = deque(child for child, edges in inbound.items() if not edges)
+              visited = 0
+              while ready:
+                  visited += 1
+                  parent = ready.popleft()
+                  for child in downstream[parent]:
+                      inbound[child].discard(parent)
+                      if not inbound[child]:
+                          ready.append(child)
+              return visited != len(planned)
+
+
+          def validate_plan(api, result, planned, payload):
+              if cyclic(planned):
+                  result.warnings.append("As arestas explícitas contêm ciclo entre subissues planejadas.")
+              children, known = read_safely(
+                  result, lambda: api.relations("children", result.key, payload))
+              if known:
+                  missing = set(planned) - set(children)
+                  extra = set(children) - set(planned)
+                  if missing or extra:
+                      names = lambda values: ", ".join(display_ref(result, x) for x in sorted(values)) or "nenhuma"
+                      result.warnings.append(f"Subissues: faltam {names(missing)}; extras {names(extra)}.")
+                  ordered_tiers = [planned[x][0] for x in children if x in planned]
+                  if ordered_tiers != sorted(ordered_tiers):
+                      result.warnings.append("Ordem nativa inverte Etapas do plano.")
+              for child, (tier, blockers) in planned.items():
+                  if child == result.key or any(edge == child for edge in blockers):
+                      result.warnings.append(f"Autorreferência em {display_ref(result, child)}.")
+                  if any(edge in planned and planned[edge][0] >= tier for edge in blockers):
+                      result.warnings.append(f"Blocked by de {display_ref(result, child)} não precede sua Etapa.")
+                  actual, ok = read_safely(result, lambda: api.relations("blocked", child), child[0] != result.key[0])
+                  if ok and set(actual) != set(blockers):
+                      result.warnings.append(f"Blocked by nativo diverge do plano para {display_ref(result, child)}.")
+                  for blocker in blockers:
+                      if blocker[0] != result.key[0]:
+                          read_safely(result, lambda: api.issue(blocker), True)
+
+
+          def audit(api, key, item, scan=False):
+              result = Result(key)
+              labels = {norm(label.get("name", "")) for label in item.get("labels", []) if isinstance(label, dict)}
+              raw_type = item.get("type")
+              native = norm(raw_type.get("name", "")) if isinstance(raw_type, dict) else norm(raw_type or "")
+              legacy = {ALIASES[x] for x in labels if x in ALIASES}
+              task_candidate = native == "task" or not native and "task" in legacy
+              actual_parent, parent_verified = None, False
+              if task_candidate:
+                  result.scope = "task"
+                  if legacy and legacy != {"task"}:
+                      result.warnings.append("Labels de tipo divergem entre si ou do tipo nativo.")
+                  if not native:
+                      result.unknown.append("Tipo nativo ausente; rótulo legado permite análise, mas não o confirma.")
+                  actual_parent, parent_verified = read_safely(result, lambda: api.relations("parent", key, item))
+                  if parent_verified and (actual_parent is None or actual_parent == key):
+                      result.warnings.append("Task precisa ser subissue nativa de outra issue.")
+
+              body = item.get("body")
+              if body is not None and not isinstance(body, str):
+                  result.scope = result.scope or "indeterminado"
+                  result.unknown.append("Corpo da issue em formato inesperado.")
+                  return result
+              sections, markers = visible(body or "")
+              form_types = {kind for kind, headings in FORMS.items() if headings <= sections.keys()}
+              shape = RELATIONS in sections or PLAN in sections or form_types
+              if (scan and "backlog" in labels) or not (shape or markers):
+                  if task_candidate:
+                      result.notes.append("Verificação limitada ao vínculo Parent nativo e ao tipo; formulário fora do recorte.")
+                  else:
+                      result.notes.append("Backlog ou issue legada sem estrutura/metadata v1; não equivale a conformidade.")
+                  return result
+              result.scope = "indeterminado"
+              kind = native or (next(iter(legacy)) if len(legacy) == 1 else None)
+              if kind not in KINDS:
+                  result.unknown.append("Tipo nativo/legado reconhecido não pôde ser confirmado.")
+                  return result
+              result.scope = kind
+              if not native and not task_candidate:
+                  result.unknown.append("Tipo nativo ausente; rótulo legado permite análise, mas não o confirma.")
+              if form_types and form_types != {kind}:
+                  result.warnings.append("Estrutura dos formulários diverge do tipo confirmado.")
+              if legacy and legacy != {kind} and not task_candidate:
+                  result.warnings.append("Labels de tipo divergem entre si ou do tipo nativo.")
+              if not any(s in sections for s in ("criterios de aceite", "criterios de aceite (ca)")):
+                  result.warnings.append("Falta seção Critérios de Aceite.")
+              if not any(s in sections for s in ("definition of done (dod)", "definition of done", "definicao de pronto", "definicao de pronto (dod)", "dod")):
+                  result.warnings.append("Falta seção de definição de pronto.")
+              try:
+                  parent, blockers, related = relations_for(key[0], section(sections, RELATIONS))
+              except Invalid as error:
+                  result.warnings.append(str(error))
+                  return result
+              if parent == key or key in blockers:
+                  result.warnings.append("A issue não pode referenciar a si mesma como Parent ou Blocked by.")
+              if related:
+                  result.unknown.append("Relates to foi declarado; não há adaptador nativo confiável nesta versão.")
+              if not markers:
+                  result.notes.append("Metadata v1 ausente; auditoria baseada na estrutura visível.")
+              else:
+                  try:
+                      if len(markers) != 1:
+                          raise Invalid("Metadata v1 multiplicada.")
+                      meta = json.loads(markers[0])
+                      if not isinstance(meta, dict) or meta.get("kind") != kind:
+                          raise Invalid("Kind da metadata v1 diverge do tipo confirmado.")
+                      if meta.get("planned_in"):
+                          if not isinstance(meta["planned_in"], str):
+                              raise Invalid("planned_in da metadata não é uma referência de issue.")
+                          expected_parent = read_ref(key[0], meta["planned_in"])
+                          if ((parent is not None or not task_candidate) and expected_parent != parent
+                                  or task_candidate and parent_verified and expected_parent != actual_parent):
+                              raise Invalid("planned_in da metadata diverge do Parent declarado ou nativo.")
+                      if meta.get("plan_item") and (not isinstance(meta["plan_item"], str) or read_ref(key[0], meta["plan_item"]) != key):
+                          raise Invalid("plan_item de metadata diverge da issue atual.")
+                      if meta.get("plan_section") and norm(meta["plan_section"]) != PLAN:
+                          raise Invalid("plan_section de metadata diverge do plano visível.")
+                  except (Invalid, json.JSONDecodeError) as error:
+                      result.warnings.append(str(error) if isinstance(error, Invalid) else "Metadata v1 inválida.")
+              if not task_candidate:
+                  actual_parent, parent_verified = read_safely(result, lambda: api.relations("parent", key, item))
+              if parent_verified and actual_parent != parent and (parent is not None or not task_candidate):
+                  result.warnings.append("Parent declarado diverge do vínculo nativo.")
+              actual_blockers, have_blockers = read_safely(result, lambda: api.relations("blocked", key, item))
+              if have_blockers and set(actual_blockers) != set(blockers):
+                  result.warnings.append("Blocked by declarado diverge dos vínculos nativos.")
+              for other in ([parent] if parent else []) + blockers:
+                  if other[0] != key[0]:
+                      read_safely(result, lambda: api.issue(other), True)
+              if kind == "feature":
+                  try:
+                      if PLAN not in sections:
+                          raise Invalid("Feature sem seção Plano de implementação das subissues.")
+                      planned = plan_for(key[0], section(sections, PLAN))
+                  except Invalid as error:
+                      result.warnings.append(str(error))
+                  else:
+                      validate_plan(api, result, planned, item)
+              return result
+
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+
+          class GitHub:
+              """Read-only GitHub REST; redirects, truncated pages and missing data fail closed."""
+              origin = "https://api.github.com"
+
+              def __init__(self, token):
+                  self.headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                                  "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "issue-conformidade-v1"}
+                  self.opener = build_opener(NoRedirect)
+                  self.cache = {}
+                  self.relation_cache = {}
+                  self.budget = 600
+                  self.deadline = time.monotonic() + 480
+
+              def get(self, path, query, allow_no_parent=False):
+                  if not path.startswith("/repos/") or "?" in path or "#" in path or "//" in path:
+                      raise Unverified("rota da API inválida")
+                  if self.budget <= 0 or time.monotonic() >= self.deadline:
+                      raise Unverified("orçamento ou tempo de leitura atingido")
+                  self.budget -= 1
+                  url = self.origin + path + ("?" + urlencode(query) if query else "")
+                  req = Request(url, headers=self.headers, method="GET")
+                  try:
+                      with self.opener.open(req, timeout=10) as response:
+                          data = json.load(response)
+                          if allow_no_parent and not isinstance(data, dict):
+                              raise Unverified(f"API retornou formato inesperado em {path}.")
+                          return data, response.headers.get("Link", "")
+                  except HTTPError as error:
+                      if allow_no_parent and error.code == 404:
+                          try:
+                              if json.load(error).get("message") == "No parent issue found":
+                                  return None, ""
+                          except (ValueError, OSError, AttributeError):
+                              pass
+                      raise Unverified(f"API HTTP {error.code} em {path}.") from None
+                  except (URLError, TimeoutError, OSError, ValueError):
+                      raise Unverified(f"API sem resposta válida em {path}.") from None
+
+              def pages(self, path, parameters, limit):
+                  rows, query = [], dict(parameters, per_page=100, page=1)
+                  while True:
+                      data, link = self.get(path, query)
+                      if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+                          raise Unverified(f"API retornou lista inválida em {path}.")
+                      rows.extend(data)
+                      next_page = re.search(r'<([^>]+)>;\s*rel="next"', link)
+                      if len(rows) > limit or (len(rows) == limit and next_page):
+                          return rows[:limit], True
+                      if not next_page:
+                          if 'rel="next"' in link:
+                              raise Unverified("paginação com rel=next ilegível")
+                          return rows, False
+                      # Follow the server's pagination parameters only, never its host/path.
+                      parsed = urlsplit(next_page[1])
+                      incoming = parse_qs(parsed.query)
+                      page = incoming.get("page", [""])[0]
+                      if parsed.scheme != "https" or parsed.netloc != "api.github.com" or not re.fullmatch(r"[1-9]\d{0,5}", page) or int(page) != query["page"] + 1:
+                          raise Unverified("paginação inesperada")
+                      query["page"] = int(page)
+
+              def issue(self, ref):
+                  if ref not in self.cache:
+                      item, _ = self.get(f"/repos/{ref[0]}/issues/{ref[1]}", {})
+                      if not isinstance(item, dict) or issue_ref(item) != ref:
+                          raise Unverified(f"API não confirmou {format_ref(ref)}.")
+                      self.cache[ref] = item
+                  return self.cache[ref]
+
+              def relations(self, kind, ref, known=None):
+                  cache = kind, ref
+                  if cache not in self.relation_cache:
+                      self.relation_cache[cache] = self._relations(kind, ref, known)
+                  return self.relation_cache[cache]
+
+              def _relations(self, kind, ref, known):
+                  path = f"/repos/{ref[0]}/issues/{ref[1]}"
+                  item = known if known is not None else self.issue(ref)
+                  if kind == "parent":
+                      data, _ = self.get(path + "/parent", {}, allow_no_parent=True)
+                      if data is None:
+                          return None
+                      if not isinstance(data, dict):
+                          raise Unverified(f"Parent inválido em {format_ref(ref)}.")
+                      return issue_ref(data)
+                  summary, field, suffix = {
+                      "children": ("sub_issues_summary", "total", "/sub_issues"),
+                      "blocked": ("issue_dependencies_summary", "total_blocked_by", "/dependencies/blocked_by"),
+                  }[kind]
+                  data, truncated = self.pages(path + suffix, {}, 500)
+                  output = [issue_ref(x) for x in data]
+                  counters = item.get(summary)
+                  total = counters.get(field) if isinstance(counters, dict) else None
+                  if truncated or type(total) is not int or total != len(output) or len(set(output)) != len(output):
+                      raise Unverified(f"Lista/contador possivelmente incompleto: {format_ref(ref)} {suffix}.")
+                  return output
+
+              def scan(self, repo, limit):
+                  return self.pages(f"/repos/{repo}/issues", {"state": "open", "sort": "updated", "direction": "desc"}, limit)
+
+
+          def exit_status(results, incomplete):
+              if incomplete or any(r.unknown for r in results):
+                  return 2
+              return 1 if any(r.warnings for r in results) else 0
+
+
+          def report(rows, incomplete, info=None):
+              totals = Counter(r.status for r in rows)
+              lines = ["## Auditoria de conformidade de issues", "",
+                       "Informativa; não marca caixas, não altera issues e não é check de merge.", "",
+                       " | ".join(f"{state}: {totals[state]}" for state in RESULTS)]
+              if incomplete:
+                  lines.append("\n**Varredura incompleta (limite/API/tempo). Não equivale a aprovação.**")
+              if info:
+                  lines.append("\n" + info)
+              for item in rows:
+                  if item.status == "FORA DO RECORTE" and len(rows) > 1:
+                      continue
+                  lines.extend(("", f"- {format_ref(item.key)} — **{item.status}** ({item.scope or 'legado/backlog'})."))
+                  for status, entries in (("Divergência", item.warnings), ("Não verificado", item.unknown), ("Nota", item.notes)):
+                      lines.extend(f"  - {status}: {line}" for line in dict.fromkeys(entries))
+              content = "\n".join(lines) + "\n"
+              if path := os.getenv("GITHUB_STEP_SUMMARY"):
+                  with open(path, "a", encoding="utf-8") as f:
+                      f.write(content)
+              print("\n".join(lines[:7]))
+
+
+          def main():
+              repo = os.getenv("AUDIT_REPOSITORY", "").lower()
+              token = os.getenv("AUDIT_TOKEN")
+              mode = os.getenv("AUDIT_MODE")
+              rows, incomplete, info = [], False, None
+              try:
+                  if not re.fullmatch(REPO, repo) or not token:
+                      raise Unverified("Ambiente GitHub indisponível para auditoria.")
+                  api = GitHub(token)
+                  if mode == "issue":
+                      number = os.getenv("AUDIT_ISSUE", "")
+                      if not re.fullmatch(r"[1-9]\d{0,8}", number):
+                          raise Unverified("Modo issue exige issue-number inteiro positivo.")
+                      key = repo, int(number)
+                      rows.append(audit(api, key, api.issue(key)))
+                  elif mode == "scan":
+                      raw = os.getenv("AUDIT_MAX_ISSUES", "")
+                      if not re.fullmatch(r"[1-9]\d{0,3}", raw) or int(raw) > 500:
+                          raise Unverified("max-issues deve ser inteiro de 1 a 500.")
+                      data, incomplete = api.scan(repo, int(raw))
+                      for item in data:
+                          if api.budget <= 0 or time.monotonic() >= api.deadline:
+                              incomplete = True
+                              break
+                          if "pull_request" in item:
+                              continue
+                          key = issue_ref(item)
+                          if key[0] != repo:
+                              raise Unverified("Resposta de varredura fora do repositório esperado.")
+                          api.cache[key] = item
+                          rows.append(audit(api, key, item, scan=True))
+                      info = f"Janela: questões abertas, ordenadas por atividade; {len(data)} registros lidos, incluindo PRs filtrados."
+                  else:
+                      raise Unverified("Modo deve ser issue ou scan.")
+              except Unverified as error:
+                  incomplete, info = True, str(error)
+              report(rows, incomplete, info)
+              return exit_status(rows, incomplete)
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          PYTHON
