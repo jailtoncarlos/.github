@@ -1,0 +1,93 @@
+name: CI reutilizável de PR
+
+on:
+  workflow_call:
+    inputs:
+      profile:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resultado:
+    name: resultado
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Validar perfil e evento
+        id: profile
+        env:
+          CI_PROFILE: ${{ inputs.profile }}
+          CI_EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$CI_EVENT" != pull_request ]]; then
+            echo 'Este workflow aceita apenas pull_request.' >&2
+            exit 2
+          fi
+          case "$CI_PROFILE" in
+            public-data|sia) ;;
+            *) echo 'Perfil inválido: use public-data ou sia.' >&2; exit 2 ;;
+          esac
+
+      - name: Recuperar HEAD do PR
+        id: checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Conferir commit sob teste
+        id: evidence
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [[ ! "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ || "$actual" != "$EXPECTED_HEAD" ]]; then
+            echo 'HEAD testado difere do HEAD do PR, ou o evento não o forneceu.' >&2
+            exit 1
+          fi
+          printf 'HEAD do PR testado: %s\n' "$actual"
+
+      - name: Preparar Python
+        id: python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Rodar verificação do Public Data Analytics
+        id: public-data
+        if: inputs.profile == 'public-data'
+        run: |
+          if [[ ! -f scripts/check-dev.sh ]]; then
+            echo 'Ausente: scripts/check-dev.sh. Nada foi validado.' >&2
+            exit 1
+          fi
+          if [[ -f requirements-dev.txt ]]; then
+            python -m pip install -r requirements-dev.txt
+          fi
+          sh scripts/check-dev.sh
+
+      - name: Preparar uv para o SIA
+        id: uv
+        if: inputs.profile == 'sia'
+        uses: astral-sh/setup-uv@b75a909f75acd358c2196fb9a5f1299a9a8868a4 # v6.7.0
+        with:
+          version: '0.8.17'
+          enable-cache: false
+
+      - name: Rodar verificação do SIA
+        id: sia
+        if: inputs.profile == 'sia'
+        env:
+          UV_FROZEN: '1'
+          UV_PYTHON: '3.12'
+        run: |
+          test -s uv.lock
+          test -s .pre-commit-config.yaml
+          uv sync --frozen --group dev
+          uvx --python 3.12 pre-commit@4.2.0 run --all-files --show-diff-on-failure

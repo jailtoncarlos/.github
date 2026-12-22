@@ -1,0 +1,21 @@
+# Copie para .github/workflows/ci-padrao.yml do consumidor.
+# Troque os zeros pelo SHA aprovado de jailtoncarlos/.github e escolha o perfil.
+name: CI padrão
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-padrao-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: CI
+    uses: jailtoncarlos/.github/.github/workflows/ci-pr.yml@0000000000000000000000000000000000000000
+    with:
+      profile: public-data
