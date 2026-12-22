@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Política de governança de GitHub Project",
+  "description": "Configuração JSON de um Projeto exato; não inclui credenciais.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_id",
+    "scope",
+    "phase_field",
+    "phases",
+    "kinds",
+    "role",
+    "required_fields",
+    "execution"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "project_id": {
+      "$ref": "#/$defs/token"
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repositories"
+      ],
+      "properties": {
+        "repositories": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/repository"
+          }
+        }
+      }
+    },
+    "phase_field": {
+      "$ref": "#/$defs/token"
+    },
+    "phases": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/token"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/phase"
+      }
+    },
+    "kinds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "native",
+        "plan_anchors"
+      ],
+      "properties": {
+        "native": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/token"
+          },
+          "additionalProperties": {
+            "enum": [
+              "feature",
+              "task",
+              "bug"
+            ]
+          }
+        },
+        "plan_anchors": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/issue_reference"
+          }
+        },
+        "plan_labels": {
+          "$ref": "#/$defs/tokens"
+        }
+      }
+    },
+    "role": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "catalog"
+      ],
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/token"
+        },
+        "catalog": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/repository"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/token"
+          }
+        }
+      }
+    },
+    "required_fields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by_kind",
+        "by_phase"
+      ],
+      "properties": {
+        "by_kind": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "feature",
+              "task",
+              "bug",
+              "plan"
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/tokens"
+          }
+        },
+        "by_phase": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/phase"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/tokens"
+          }
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version_field"
+      ],
+      "properties": {
+        "version_field": {
+          "$ref": "#/$defs/token"
+        },
+        "version_options": {
+          "$ref": "#/$defs/tokens"
+        },
+        "backlog_field": {
+          "$ref": "#/$defs/token"
+        },
+        "backlog_labels": {
+          "$ref": "#/$defs/tokens"
+        },
+        "backlog_options": {
+          "$ref": "#/$defs/tokens"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "backlog_field"
+            ]
+          },
+          "then": {
+            "required": [
+              "backlog_options"
+            ],
+            "properties": {
+              "backlog_options": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "backlog_options"
+            ],
+            "properties": {
+              "backlog_options": {
+                "minItems": 1
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "backlog_field"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "token": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^\\S(?:[^\\u0000-\\u001f]*\\S)?$"
+    },
+    "tokens": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/token"
+      }
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/(?!\\.{1,2}$)[A-Za-z0-9_.-]+$"
+    },
+    "issue_reference": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/(?!\\.{1,2}#)[A-Za-z0-9_.-]+#[1-9][0-9]*$"
+    },
+    "phase": {
+      "enum": [
+        "intake",
+        "ready",
+        "in_progress",
+        "accepted"
+      ]
+    }
+  }
+}
